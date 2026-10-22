@@ -1,0 +1,21 @@
+# Artefatos de compilação
+**/bin/
+**/obj/
+.vs/
+
+# Binários do SDK fornecido separadamente
+vendor/IoTVideo-PC/Bin/*.dll
+vendor/IoTVideo-PC/Bin/*.lib
+vendor/IoTVideo-PC/Bin/*.pdb
+vendor/IoTVideo-PC/Bin/userInfo.ini
+
+# Configuração local e credenciais
+.env
+.env.*
+!.env.example
+*.user
+*.suo
+
+# Símbolos e artefatos do Yoosee original
+*.pdb
+Yoosee.exe

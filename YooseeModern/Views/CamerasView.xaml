@@ -1,0 +1,101 @@
+<UserControl x:Class="YooseeModern.Views.CamerasView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Focusable="True" IsTabStop="False" FocusVisualStyle="{x:Null}">
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <DockPanel x:Name="Sidebar" Width="232" Background="{DynamicResource Panel}">
+            <DockPanel DockPanel.Dock="Top" Margin="16,12,8,8">
+                <Button DockPanel.Dock="Right" Style="{StaticResource FlatButton}" Padding="9,8" ToolTip="Esconder a lista"
+                        AutomationProperties.Name="Esconder a lista" Click="ToggleSidebar_Click">
+                    <TextBlock Text="&#xE76B;" Style="{StaticResource Icon}" FontSize="13" />
+                </Button>
+                <TextBlock Text="Câmeras" Style="{StaticResource Sign}" FontSize="20" VerticalAlignment="Center" />
+            </DockPanel>
+            <TextBox x:Name="SearchBox" DockPanel.Dock="Top" Style="{StaticResource Field}" Tag="Buscar câmera" Margin="12,0,12,8"
+                     AutomationProperties.Name="Buscar câmera" TextChanged="SearchBox_TextChanged" />
+            <Button x:Name="SettingsButton" DockPanel.Dock="Bottom" Content="Ajustes" Style="{StaticResource FlatButton}" Margin="8"
+                    HorizontalContentAlignment="Left" Click="SettingsButton_Click" />
+            <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
+                <StackPanel>
+                    <ItemsControl x:Name="CameraList" Margin="8,0" Focusable="False">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Button Style="{StaticResource FlatButton}" HorizontalContentAlignment="Stretch" Padding="8,7"
+                                        AutomationProperties.Name="{Binding Name}" Click="Camera_Click"
+                                        PreviewMouseLeftButtonDown="Camera_MouseDown" PreviewMouseMove="Camera_MouseMove">
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding Name}" Style="{StaticResource Sign}" FontSize="15" />
+                                        <TextBlock Text="{Binding Status}" FontSize="12" Foreground="{DynamicResource TextMuted}" Margin="0,2,0,0" />
+                                    </StackPanel>
+                                </Button>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <TextBlock x:Name="EmptyListText" Style="{StaticResource Quiet}" Margin="16,8" Visibility="Collapsed" />
+                </StackPanel>
+            </ScrollViewer>
+        </DockPanel>
+
+        <DockPanel Grid.Column="1">
+            <DockPanel x:Name="TopBar" DockPanel.Dock="Top" Margin="8,8,8,4" LastChildFill="False">
+                <Button x:Name="ShowSidebarButton" Style="{StaticResource FlatButton}" Margin="0,0,8,0" Click="ToggleSidebar_Click"
+                        Content="Câmeras" ToolTip="Mostrar a lista" />
+                <TextBlock Text="Grade" Style="{StaticResource Quiet}" VerticalAlignment="Center" Margin="4,0,8,0" />
+                <StackPanel x:Name="LayoutButtons" Orientation="Horizontal" />
+                <Button x:Name="FullScreenButton" DockPanel.Dock="Right" Content="Tela cheia" ToolTip="F11" Style="{StaticResource FlatButton}"
+                        Click="FullScreenButton_Click" />
+                <Button x:Name="CloseAllButton" DockPanel.Dock="Right" Content="Fechar todas" Style="{StaticResource FlatButton}"
+                        Click="CloseAllButton_Click" />
+            </DockPanel>
+            <Border x:Name="NoticeBar" DockPanel.Dock="Top" Background="{DynamicResource PanelRaised}" CornerRadius="4" Margin="11,4,11,4"
+                    Padding="14,8,8,8" Visibility="Collapsed">
+                <DockPanel>
+                    <Button x:Name="NoticeLoginButton" DockPanel.Dock="Right" Content="Entrar de novo" Style="{StaticResource OutlineButton}"
+                            Margin="8,0,0,0" Click="NoticeLoginButton_Click" />
+                    <Button x:Name="NoticeRetryButton" DockPanel.Dock="Right" Content="Tentar de novo" Style="{StaticResource OutlineButton}"
+                            Margin="8,0,0,0" Click="NoticeRetryButton_Click" />
+                    <TextBlock x:Name="NoticeText" Style="{StaticResource Body}" VerticalAlignment="Center"
+                               AutomationProperties.LiveSetting="Polite" />
+                </DockPanel>
+            </Border>
+            <UniformGrid x:Name="Tiles" Margin="8,0,8,8" />
+        </DockPanel>
+
+        <!-- A barra sempre diz qual câmera vai obedecer. -->
+        <Border x:Name="ControlBar" Grid.Row="1" Grid.ColumnSpan="2" Background="{DynamicResource Panel}"
+                BorderBrush="{DynamicResource Selection}" BorderThickness="0,2,0,0" Padding="20,10">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                    <TextBlock x:Name="SelectedName" Style="{StaticResource Sign}" FontSize="22" />
+                    <TextBlock x:Name="SelectedStatus" Style="{StaticResource Quiet}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+                <StackPanel x:Name="MoveButtons" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Tag="0" Style="{StaticResource FlatButton}" Padding="13,10" ToolTip="Mover para a esquerda (seta ←)" AutomationProperties.Name="Mover para a esquerda" Click="Move_Click"><TextBlock Text="&#xE76B;" Style="{StaticResource Icon}" /></Button>
+                    <Button Tag="2" Style="{StaticResource FlatButton}" Padding="13,10" ToolTip="Mover para cima (seta ↑)" AutomationProperties.Name="Mover para cima" Click="Move_Click"><TextBlock Text="&#xE70E;" Style="{StaticResource Icon}" /></Button>
+                    <Button Tag="3" Style="{StaticResource FlatButton}" Padding="13,10" ToolTip="Mover para baixo (seta ↓)" AutomationProperties.Name="Mover para baixo" Click="Move_Click"><TextBlock Text="&#xE70D;" Style="{StaticResource Icon}" /></Button>
+                    <Button Tag="1" Style="{StaticResource FlatButton}" Padding="13,10" ToolTip="Mover para a direita (seta →)" AutomationProperties.Name="Mover para a direita" Click="Move_Click"><TextBlock Text="&#xE76C;" Style="{StaticResource Icon}" /></Button>
+                </StackPanel>
+                <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <ToggleButton x:Name="SoundButton" Content="Som" ToolTip="Ouvir a câmera selecionada (M)" Style="{StaticResource FlatButton}" Checked="SoundButton_Changed" Unchecked="SoundButton_Changed" />
+                    <ToggleButton x:Name="QualityButton" Content="HD" Style="{StaticResource FlatButton}" Checked="QualityButton_Changed" Unchecked="QualityButton_Changed" />
+                    <Button x:Name="ExpandButton" Content="Ampliar" ToolTip="Clique duplo na câmera" Style="{StaticResource FlatButton}" Click="ExpandButton_Click" />
+                    <Button x:Name="CloseButton" Content="Fechar" ToolTip="Tirar esta câmera da grade" Style="{StaticResource FlatButton}" Click="CloseButton_Click" />
+                </StackPanel>
+            </Grid>
+        </Border>
+    </Grid>
+</UserControl>

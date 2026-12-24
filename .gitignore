@@ -2,12 +2,14 @@
 **/bin/
 **/obj/
 .vs/
+TestResults/
+*.binlog
 
-# Binários do SDK fornecido separadamente
-vendor/IoTVideo-PC/Bin/*.dll
-vendor/IoTVideo-PC/Bin/*.lib
-vendor/IoTVideo-PC/Bin/*.pdb
-vendor/IoTVideo-PC/Bin/userInfo.ini
+# Binários do SDK fornecido separadamente.
+# "**/bin/" também atinge "Bin/" no Windows; aqui só o .def volta a ser versionado.
+!vendor/IoTVideo-PC/Bin/
+vendor/IoTVideo-PC/Bin/*
+!vendor/IoTVideo-PC/Bin/IotVideoSDK.def
 
 # Configuração local e credenciais
 .env
@@ -15,6 +17,11 @@ vendor/IoTVideo-PC/Bin/userInfo.ini
 !.env.example
 *.user
 *.suo
+
+# Logs e arquivos do Windows
+*.log
+Thumbs.db
+Desktop.ini
 
 # Símbolos e artefatos do Yoosee original
 *.pdb

@@ -1,0 +1,15 @@
+<!-- Um tema é só este arquivo. Para criar outro, copie-o nesta pasta e mude o nome e as cores. -->
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:s="clr-namespace:System;assembly=System.Runtime">
+    <s:String x:Key="ThemeName">Noite azul</s:String>
+    <SolidColorBrush x:Key="Background" Color="#141B2D" />
+    <SolidColorBrush x:Key="Panel" Color="#1E2840" />
+    <SolidColorBrush x:Key="PanelRaised" Color="#2B3856" />
+    <SolidColorBrush x:Key="Glass" Color="#0C1120" />
+    <SolidColorBrush x:Key="Text" Color="#EAF0FA" />
+    <SolidColorBrush x:Key="TextMuted" Color="#AEBBD4" />
+    <SolidColorBrush x:Key="Selection" Color="#7DB1FF" />
+    <SolidColorBrush x:Key="OnSelection" Color="#0E1626" />
+    <SolidColorBrush x:Key="Failure" Color="#FF9A8C" />
+</ResourceDictionary>

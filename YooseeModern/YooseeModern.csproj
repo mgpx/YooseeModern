@@ -6,14 +6,18 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
+    <ApplicationIcon>Assets\YooseeModern.ico</ApplicationIcon>
     <Platforms>x64</Platforms>
     <PlatformTarget>x64</PlatformTarget>
+    <!-- Menos memória e threads: o vídeo é tratado em código nativo. -->
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <SatelliteResourceLanguages>pt-BR</SatelliteResourceLanguages>
     <IoTVideoSdkRoot Condition="'$(IoTVideoSdkRoot)' == ''">$(MSBuildProjectDirectory)\..\vendor\IoTVideo-PC</IoTVideoSdkRoot>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="QRCoder" Version="1.6.0" />
-    <Content Include="$(IoTVideoSdkRoot)\Bin\IotVideoSDK.dll" Link="IotVideoSDK.dll" CopyToOutputDirectory="PreserveNewest" Condition="Exists('$(IoTVideoSdkRoot)\Bin\IotVideoSDK.dll')" />
+    <Content Include="$(IoTVideoSdkRoot)\Bin\IotVideoSDK.dll" Link="IotVideoSDK.dll" CopyToOutputDirectory="Always" Condition="Exists('$(IoTVideoSdkRoot)\Bin\IotVideoSDK.dll')" />
   </ItemGroup>
 
 </Project>

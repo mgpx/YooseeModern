@@ -1,0 +1,47 @@
+<UserControl x:Class="YooseeModern.Views.LoginView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
+        <Grid MaxWidth="820" Margin="48,40" VerticalAlignment="Center">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="320" />
+                <ColumnDefinition Width="56" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <Border x:Name="ReasonBox" Grid.ColumnSpan="3" Background="{DynamicResource Panel}" CornerRadius="4" Padding="16,12"
+                    Margin="0,0,0,28" Visibility="Collapsed">
+                <TextBlock x:Name="ReasonText" Style="{StaticResource Body}" />
+            </Border>
+
+            <!-- O QR fica sempre preto no branco: outras cores atrapalham a câmera do celular. -->
+            <Border Grid.Row="1" Width="320" Height="320" Background="White" CornerRadius="4">
+                <Grid>
+                    <Image x:Name="QrImage" Margin="12" RenderOptions.BitmapScalingMode="NearestNeighbor"
+                           AutomationProperties.Name="QR Code para entrar" />
+                    <TextBlock x:Name="QrMessage" Margin="32" FontSize="16" TextWrapping="Wrap" TextAlignment="Center"
+                               Foreground="#1B2A2E" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Grid>
+            </Border>
+
+            <StackPanel Grid.Row="1" Grid.Column="2" VerticalAlignment="Center">
+                <TextBlock Text="Entre com o celular" Style="{StaticResource Sign}" FontSize="34" Margin="0,0,0,20" />
+                <TextBlock Style="{StaticResource Body}" FontSize="16" LineHeight="30">
+                    1. Abra o Yoosee no celular<LineBreak />2. Escaneie este código<LineBreak />3. Confirme o acesso
+                </TextBlock>
+                <TextBlock x:Name="StatusText" Style="{StaticResource Quiet}" FontFamily="{StaticResource SignFont}" FontSize="16"
+                           LineHeight="22" Margin="0,24,0,0" MinHeight="22" AutomationProperties.LiveSetting="Polite" />
+                <Button x:Name="NewCodeButton" Content="Gerar novo código" Style="{StaticResource PrimaryButton}"
+                        HorizontalAlignment="Left" Margin="0,16,0,0" Visibility="Collapsed" Click="NewCodeButton_Click" />
+                <Button x:Name="HelpButton" Content="Não funcionou? Ver ajuda" Style="{StaticResource FlatButton}" Padding="0,8"
+                        HorizontalAlignment="Left" Foreground="{DynamicResource TextMuted}" Margin="0,8,0,0" Click="HelpButton_Click" />
+                <TextBlock x:Name="HelpText" Style="{StaticResource Quiet}" Visibility="Collapsed" Margin="0,4,0,0"
+                           Text="No aplicativo do celular, procure o leitor de QR Code na tela inicial, perto do botão de adicionar câmera. O celular precisa estar com internet e na conta que tem as câmeras. Depois de escanear, confirme o acesso na tela do celular." />
+            </StackPanel>
+        </Grid>
+    </ScrollViewer>
+</UserControl>

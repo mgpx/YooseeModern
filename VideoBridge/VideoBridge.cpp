@@ -1,248 +1,172 @@
 #include <cstdint>
 #include <memory>
 #include <string>
-#include <vector>
-#include <mutex>
 #include <Windows.h>
-#include <mmsystem.h>
 #include <msclr/gcroot.h>
 #include <msclr/marshal_cppstd.h>
 #include <vcclr.h>
 #include "IoTVideoPlayer.h"
-#include "videorendercase.h"
+#include "NativeRenderers.h"
 
 using namespace System;
 
-class WaveAudioRender final : public AudioRender
+struct IntCallback
 {
-public:
-    ~WaveAudioRender() override { release(); }
-
-    void init(AVHeader* header) override
+    std::shared_ptr<msclr::gcroot<Action<int>^>> target;
+    explicit IntCallback(Action<int>^ action) : target(new msclr::gcroot<Action<int>^>(action)) {}
+    void operator()(int value) const
     {
-        std::lock_guard<std::mutex> guard(_mutex);
-        closeDevice();
-        _done = CreateEvent(nullptr, FALSE, FALSE, nullptr);
-        if (header == nullptr || header->audioSampleRate <= 0 || header->audioBitWidth != 16)
-            return;
-
-        WAVEFORMATEX format{};
-        format.wFormatTag = WAVE_FORMAT_PCM;
-        format.nChannels = static_cast<WORD>(header->audioMode > 0 ? header->audioMode : 1);
-        format.nSamplesPerSec = static_cast<DWORD>(header->audioSampleRate);
-        format.wBitsPerSample = 16;
-        format.nBlockAlign = format.nChannels * format.wBitsPerSample / 8;
-        format.nAvgBytesPerSec = format.nSamplesPerSec * format.nBlockAlign;
-        if (waveOutOpen(&_output, WAVE_MAPPER, &format, reinterpret_cast<DWORD_PTR>(_done), 0, CALLBACK_EVENT) != MMSYSERR_NOERROR)
-            _output = nullptr;
-    }
-
-    void frameUpdate(AVData* data) override
-    {
-        if (data == nullptr || data->data == nullptr || data->size == 0)
-            return;
-        std::lock_guard<std::mutex> guard(_mutex);
-        if (_output == nullptr || _done == nullptr)
-            return;
-
-        std::vector<char> copy(data->data, data->data + data->size);
-        WAVEHDR buffer{};
-        buffer.lpData = copy.data();
-        buffer.dwBufferLength = static_cast<DWORD>(copy.size());
-        if (waveOutPrepareHeader(_output, &buffer, sizeof(buffer)) != MMSYSERR_NOERROR)
-            return;
-        ResetEvent(_done);
-        if (waveOutWrite(_output, &buffer, sizeof(buffer)) == MMSYSERR_NOERROR)
-            WaitForSingleObject(_done, 5000);
-        waveOutUnprepareHeader(_output, &buffer, sizeof(buffer));
-    }
-
-    void release() override
-    {
-        std::lock_guard<std::mutex> guard(_mutex);
-        closeDevice();
-    }
-
-private:
-    void closeDevice()
-    {
-        if (_output != nullptr)
-        {
-            waveOutReset(_output);
-            waveOutClose(_output);
-            _output = nullptr;
-        }
-        if (_done != nullptr)
-        {
-            CloseHandle(_done);
-            _done = nullptr;
-        }
-    }
-
-    HWAVEOUT _output = nullptr;
-    HANDLE _done = nullptr;
-    std::mutex _mutex;
-};
-
-struct PlayerCallbacks
-{
-    msclr::gcroot<Action<int>^> status;
-    msclr::gcroot<Action<int>^> error;
-};
-
-struct PlayerStatusListener
-{
-    std::shared_ptr<PlayerCallbacks> callbacks;
-    void operator()(int status) const
-    {
-        Action<int>^ callback = callbacks->status;
-        if (callback != nullptr) callback->Invoke(status);
+        Action<int>^ action = *target;
+        if (action != nullptr) action->Invoke(value);
     }
 };
 
-struct PlayerErrorListener
+struct FrameCallback
 {
-    std::shared_ptr<PlayerCallbacks> callbacks;
-    void operator()(int error) const
+    std::shared_ptr<msclr::gcroot<Action^>> target;
+    explicit FrameCallback(Action^ action) : target(new msclr::gcroot<Action^>(action)) {}
+    void operator()() const
     {
-        Action<int>^ callback = callbacks->error;
-        if (callback != nullptr) callback->Invoke(error);
+        Action^ action = *target;
+        if (action != nullptr) action->Invoke();
     }
 };
 
 namespace YooseeModern::VideoBridge
 {
-    public ref class VideoSdkBridge sealed
+    /// Conexão única com o servidor de vídeo, compartilhada por todas as câmeras.
+    public ref class VideoSession abstract sealed
     {
     public:
-        VideoSdkBridge() : _sdk(IntPtr::Zero), _player(IntPtr::Zero), _renderer(IntPtr::Zero),
-            _audioRenderer(IntPtr::Zero), _statusCallback(nullptr), _errorCallback(nullptr), _registered(false) {}
-
-        void SetCallbacks(Action<int>^ statusCallback, Action<int>^ errorCallback)
-        {
-            _statusCallback = statusCallback;
-            _errorCallback = errorCallback;
-        }
-
-        void Register(Int64 accessId, String^ accessToken)
+        /// Estados informados em linkChanged: 1 = online, 2 = offline, 3 = encerrada por outro login.
+        static void Connect(Int64 accessId, String^ accessToken, Action<int>^ linkChanged)
         {
             if (String::IsNullOrWhiteSpace(accessToken))
                 throw gcnew ArgumentException("O token de sessão está vazio.", "accessToken");
-
             auto sdk = IoTVideoSdk::getInstance();
             if (sdk == nullptr)
                 throw gcnew InvalidOperationException("O SDK de vídeo não foi inicializado.");
 
+            sdk->addServerLinkStateListener(IntCallback(linkChanged));
             auto token = msclr::interop::marshal_as<std::string>(accessToken);
-            sdk->Register(accessId, token);
-            _sdk = IntPtr(sdk);
-            _registered = true;
+            auto result = sdk->Register(std::to_string(accessId), token);
+            if (result != 0)
+                throw gcnew InvalidOperationException(String::Format("O SDK recusou o registro da sessão. Código: {0}.", result));
         }
 
-        void StartLive(UInt64 deviceId, IntPtr windowHandle)
+        static void Disconnect()
         {
-            if (!_registered || _sdk == IntPtr::Zero)
-                throw gcnew InvalidOperationException("Registre a sessão antes de abrir uma câmera.");
-            if (deviceId == 0 || windowHandle == IntPtr::Zero)
-                throw gcnew ArgumentException("O identificador ou a janela da câmera é inválido.");
+            auto sdk = IoTVideoSdk::getInstance();
+            if (sdk != nullptr)
+                sdk->unRegister();
+        }
+    };
 
-            Stop();
-            auto player = new IoTVideoPlayer();
-            auto renderer = new VideoRenderCase(static_cast<HWND>(windowHandle.ToPointer()));
-            auto audioRenderer = new WaveAudioRender();
-            _player = IntPtr(player);
-            _renderer = IntPtr(renderer);
-            _audioRenderer = IntPtr(audioRenderer);
+    /// Imagem mais recente de uma câmera, já no tamanho pedido pela tela.
+    public ref class VideoFrameBuffer sealed
+    {
+    public:
+        VideoFrameBuffer(Action^ frameReady) : _renderer(new FrameRenderer(FrameCallback(frameReady))) {}
+        ~VideoFrameBuffer() { this->!VideoFrameBuffer(); }
+        !VideoFrameBuffer() { delete _renderer; _renderer = nullptr; }
 
-            auto callbacks = std::shared_ptr<PlayerCallbacks>(new PlayerCallbacks());
-            callbacks->status = _statusCallback;
-            callbacks->error = _errorCallback;
-            player->setStatusListener(PlayerStatusListener{ callbacks });
-            player->setErrorListener(PlayerErrorListener{ callbacks });
-            player->setVideoRender(renderer);
-            player->setAudioRender(audioRenderer);
-            player->setDataResource(deviceId, 1, VIDEO_DEFINITION_HD);
-            player->play();
+        void SetTargetSize(int width, int height) { Renderer->setTargetSize(width, height); }
+        void SetPaused(bool paused) { Renderer->setPaused(paused); }
+        Int64 GetFrameSize() { return Renderer->frameSize(); }
+
+        bool CopyTo(IntPtr destination, int stride, int width, int height)
+        {
+            return Renderer->copyTo(static_cast<uint8_t*>(destination.ToPointer()), stride, width, height);
         }
 
-        void SetMuted(bool muted)
+        /// Entrada usada pelo modo de demonstração, no mesmo caminho das câmeras reais.
+        void Push(IntPtr y, IntPtr u, IntPtr v, int width, int height)
         {
-            if (_player == IntPtr::Zero)
-                throw gcnew InvalidOperationException("Inicie uma câmera antes de alterar o áudio.");
-            reinterpret_cast<IoTVideoPlayer*>(_player.ToPointer())->mute(muted);
+            Renderer->push(static_cast<uint8_t*>(y.ToPointer()), static_cast<uint8_t*>(u.ToPointer()),
+                static_cast<uint8_t*>(v.ToPointer()), width, height);
         }
 
-        void SendPtz(int direction)
+    internal:
+        property FrameRenderer* Renderer
         {
-            if (_player == IntPtr::Zero)
-                throw gcnew InvalidOperationException("Inicie uma câmera antes de mover a câmera.");
-            if (direction < 0 || direction > 3)
-                throw gcnew ArgumentOutOfRangeException("direction");
-
-            auto json = std::string("{\"type\":2,\"data\":{\"dir\":") + std::to_string(direction) + "}}";
-            auto result = reinterpret_cast<IoTVideoPlayer*>(_player.ToPointer())->setUserData(
-                reinterpret_cast<uint8_t*>(json.data()), static_cast<int>(json.size()));
-            if (result < 0)
-                throw gcnew InvalidOperationException("O SDK recusou o comando de movimento PTZ.");
-        }
-
-        void StartTalk()
-        {
-            if (_player == IntPtr::Zero)
-                throw gcnew InvalidOperationException("Inicie uma câmera antes de falar pelo intercom.");
-            reinterpret_cast<IoTVideoPlayer*>(_player.ToPointer())->startTalk();
-        }
-
-        void StopTalk()
-        {
-            if (_player != IntPtr::Zero)
-                reinterpret_cast<IoTVideoPlayer*>(_player.ToPointer())->stopTalk();
-        }
-
-        void Stop()
-        {
-            if (_player != IntPtr::Zero)
+            FrameRenderer* get()
             {
-                reinterpret_cast<IoTVideoPlayer*>(_player.ToPointer())->stopTalk();
-                reinterpret_cast<IoTVideoPlayer*>(_player.ToPointer())->stop();
+                if (_renderer == nullptr) throw gcnew ObjectDisposedException("VideoFrameBuffer");
+                return _renderer;
             }
-        }
-
-        void Unregister()
-        {
-            Stop();
-            if (_player != IntPtr::Zero)
-            {
-                auto player = reinterpret_cast<IoTVideoPlayer*>(_player.ToPointer());
-                player->release();
-                delete player;
-                _player = IntPtr::Zero;
-                delete reinterpret_cast<VideoRenderCase*>(_renderer.ToPointer());
-                delete reinterpret_cast<WaveAudioRender*>(_audioRenderer.ToPointer());
-                _renderer = IntPtr::Zero;
-                _audioRenderer = IntPtr::Zero;
-            }
-            if (_registered && _sdk != IntPtr::Zero)
-            {
-                reinterpret_cast<IoTVideoSdk*>(_sdk.ToPointer())->unRegister();
-                _registered = false;
-                _sdk = IntPtr::Zero;
-            }
-        }
-
-        ~VideoSdkBridge()
-        {
-            Unregister();
-            GC::SuppressFinalize(this);
         }
 
     private:
-        IntPtr _sdk;
-        IntPtr _player;
-        IntPtr _renderer;
-        IntPtr _audioRenderer;
-        Action<int>^ _statusCallback;
-        Action<int>^ _errorCallback;
-        bool _registered;
+        FrameRenderer* _renderer;
+    };
+
+    /// Uma câmera ao vivo. As chamadas podem demorar e não devem ser feitas na thread da interface.
+    public ref class VideoPlayer sealed
+    {
+    public:
+        VideoPlayer(VideoFrameBuffer^ frames, Action<int>^ statusChanged, Action<int>^ failed) : _frames(frames)
+        {
+            _audio = new WaveAudioRender();
+            _player = new IoTVideoPlayer();
+            _player->setStatusListener(IntCallback(statusChanged));
+            _player->setErrorListener(IntCallback(failed));
+            _player->setVideoRender(frames->Renderer);
+            _player->setAudioRender(_audio);
+        }
+
+        void Start(UInt64 deviceId, int definition)
+        {
+            if (deviceId == 0)
+                throw gcnew ArgumentException("O identificador da câmera é inválido.", "deviceId");
+            auto device = std::to_string(deviceId);
+            Player->mute(true);
+            Player->setDataResource(&device[0], CONNECT_LIVE, static_cast<DEFINITION>(definition), 0);
+            Player->play();
+        }
+
+        /// 0 = econômica, 1 = SD, 2 = HD. Retorna negativo se o SDK recusar.
+        int SetDefinition(int definition) { return Player->changeDefinition(static_cast<DEFINITION>(definition)); }
+
+        void SetMuted(bool muted)
+        {
+            Player->mute(muted);
+            if (muted) _audio->release();
+        }
+
+        void Move(int direction)
+        {
+            if (direction < 0 || direction > 3)
+                throw gcnew ArgumentOutOfRangeException("direction");
+            auto json = std::string("{\"type\":2,\"data\":{\"dir\":") + std::to_string(direction) + "}}";
+            if (Player->sendUserData(reinterpret_cast<uint8_t*>(&json[0]), static_cast<int>(json.size())) < 0)
+                throw gcnew InvalidOperationException("O SDK recusou o comando de movimento.");
+        }
+
+        ~VideoPlayer()
+        {
+            if (_player == nullptr)
+                return;
+            _player->stop();
+            _player->release();
+            delete _player;
+            _player = nullptr;
+            delete _audio;
+            _audio = nullptr;
+            _frames = nullptr;
+        }
+
+    private:
+        property IoTVideoPlayer* Player
+        {
+            IoTVideoPlayer* get()
+            {
+                if (_player == nullptr) throw gcnew ObjectDisposedException("VideoPlayer");
+                return _player;
+            }
+        }
+
+        IoTVideoPlayer* _player;
+        WaveAudioRender* _audio;
+        VideoFrameBuffer^ _frames;
     };
 }

@@ -6,6 +6,16 @@ public sealed record AppCredentials(string AppId, string AppToken);
 
 public static class YooseeAppIdentity
 {
+    private static readonly AppCredentials EmbeddedCredentials = new(
+        "adf33ae6eaa1439b48841fc330ffef11",
+        "60ded395c2bdad3a2610ac6150550f551bb911eb6e6f7106c40c3bb1457bb07d");
+
+    public static void InitializeEnvironment()
+    {
+        Environment.SetEnvironmentVariable("YOOSEE_APP_ID", EmbeddedCredentials.AppId, EnvironmentVariableTarget.Process);
+        Environment.SetEnvironmentVariable("YOOSEE_APP_TOKEN", EmbeddedCredentials.AppToken, EnvironmentVariableTarget.Process);
+    }
+
     public static AppCredentials Credentials
     {
         get
@@ -48,7 +58,7 @@ public enum QrPollStatus
     Expired
 }
 
-public sealed record QrPollResult(QrPollStatus Status, YooseeSession? Session = null);
+public sealed record QrPollResult(QrPollStatus Status, YooseeSession? Session = null, string? Problem = null);
 
 public sealed record ApiEnvelope(JsonElement Root)
 {

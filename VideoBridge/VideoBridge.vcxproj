@@ -15,7 +15,8 @@
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
   <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Debug|x64'" Label="Configuration">
-    <ConfigurationType>DynamicLibrary</ConfigurationType><UseDebugLibraries>true</UseDebugLibraries><PlatformToolset>v143</PlatformToolset><CLRSupport>NetCore</CLRSupport>
+    <!-- O SDK é Release e troca std::string com a ponte: as bibliotecas C++ precisam ser as mesmas. -->
+    <ConfigurationType>DynamicLibrary</ConfigurationType><UseDebugLibraries>false</UseDebugLibraries><PlatformToolset>v143</PlatformToolset><CLRSupport>NetCore</CLRSupport>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Release|x64'" Label="Configuration">
     <ConfigurationType>DynamicLibrary</ConfigurationType><UseDebugLibraries>false</UseDebugLibraries><PlatformToolset>v143</PlatformToolset><CLRSupport>NetCore</CLRSupport>
@@ -30,24 +31,27 @@
   <ItemDefinitionGroup>
     <ClCompile>
       <LanguageStandard>stdcpp17</LanguageStandard>
-      <AdditionalIncludeDirectories>$(IoTVideoSdkRoot)\IotVideoSDK\interface;$(IoTVideoSdkRoot)\IotVideoDemo;$(IoTVideoSdkRoot)\IotVideoDemo\ddraw;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(IoTVideoSdkRoot)\IotVideoSDK\interface;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <PreprocessorDefinitions>WIN32;_WINDOWS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <WarningLevel>Level3</WarningLevel>
     </ClCompile>
     <Link>
       <AdditionalLibraryDirectories>$(IoTVideoSdkRoot)\Bin;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
-      <AdditionalDependencies>IotVideoSDK.lib;ddraw.lib;dxguid.lib;winmm.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>IotVideoSDK.lib;winmm.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="VideoBridge.cpp" />
-    <ClCompile Include="$(IoTVideoSdkRoot)\IotVideoDemo\videorendercase.cpp" />
-    <ClCompile Include="$(IoTVideoSdkRoot)\IotVideoDemo\ddraw\DirectDraw.cpp" />
+    <ClCompile Include="NativeRenderers.cpp">
+      <CompileAsManaged>false</CompileAsManaged>
+      <ExceptionHandling>Sync</ExceptionHandling>
+      <Optimization>MaxSpeed</Optimization>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="$(IoTVideoSdkRoot)\IotVideoSDK\interface\IoTVideoPlayer.h" />
     <ClInclude Include="$(IoTVideoSdkRoot)\IotVideoSDK\interface\IoTVideoPlayerCommon.h" />
-    <ClInclude Include="$(IoTVideoSdkRoot)\IotVideoDemo\videorendercase.h" />
+    <ClInclude Include="NativeRenderers.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

@@ -1,428 +1,364 @@
-using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
-using System.Reflection;
-using System.Runtime.ExceptionServices;
 using System.Net.Http;
 using System.Security.Cryptography;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Media.Imaging;
+using System.Windows.Input;
 using System.Windows.Threading;
-using QRCoder;
 using YooseeModern.Core;
+using YooseeModern.Video;
 
 namespace YooseeModern;
 
+/// <summary>Leva a pessoa entre Entrar e Câmeras e cuida da sessão, das preferências e da janela.</summary>
 public partial class MainWindow : Window
 {
+    private readonly bool _demo;
+    private readonly DiagnosticLog _log = new(DiagnosticLog.DefaultFolder);
     private readonly CredentialVault _vault = new();
-    private readonly ObservableCollection<YooseeDevice> _devices = [];
-    private readonly DispatcherTimer _pollTimer = new() { Interval = TimeSpan.FromSeconds(2) };
-    private VaultContents _vaultContents = new(null);
+    private readonly AppSettings _settings;
+    private readonly WallController _wall;
+    private readonly DispatcherTimer _stallTimer = new() { Interval = TimeSpan.FromSeconds(5) };
+    private readonly DispatcherTimer _pauseTimer = new() { Interval = TimeSpan.FromSeconds(30) };
     private YooseeApiClient? _api;
-    private QrLoginChallenge? _challenge;
-    private NativeVideoClient? _video;
-    private CancellationTokenSource? _pollCancellation;
-    private bool _pollInFlight;
-    private bool _audioMuted;
-    private bool _talkActive;
+    private YooseeSession? _session;
+    private string _savedWall = "";
+    private bool _wallReady;
+    private int _loading;
 
-    public MainWindow()
+    /// <param name="demo">Câmeras fictícias, sem rede e sem ler ou gravar dados da pessoa.</param>
+    public MainWindow(bool demo)
     {
+        _demo = demo;
+        _settings = demo ? new AppSettings() : AppSettings.Load(AppSettings.DefaultPath);
+        ThemeManager.Apply(_settings.Theme);
         InitializeComponent();
-        DevicesList.ItemsSource = _devices;
-        _pollTimer.Tick += PollTimer_Tick;
-        Loaded += MainWindow_Loaded;
-        Closing += MainWindow_Closing;
+        _log.Enabled = _settings.LogEnabled && !demo;
+        _log.Write("Aplicativo iniciado.");
+
+        IVideoBackend backend = demo ? new DemoVideoBackend() : new NativeVideoBackend();
+        _wall = new WallController(backend, new CameraWall(_settings.Layout, _settings.Slots, _settings.Selected),
+            action => Dispatcher.BeginInvoke(action), _log);
+        _wall.Changed += OnWallChanged;
+        _wall.SessionReplaced += () => ShowLogin(
+            "Esta conta entrou em outro lugar, como o Yoosee do computador, e as câmeras daqui foram desconectadas. Escaneie o código para voltar.");
+
+        Cameras.Attach(_wall);
+        Cameras.SetSidebarHidden(_settings.SidebarHidden);
+        Cameras.SettingsRequested += OpenSettings;
+        Cameras.FullScreenToggled += () => SetFullScreen(WindowStyle != WindowStyle.None);
+        Cameras.RetryRequested += () => _ = LoadCamerasAsync();
+        Cameras.LoginRequested += () => ShowLogin(null);
+        Cameras.SidebarToggled += hidden =>
+        {
+            _settings.SidebarHidden = hidden;
+            SaveSettings();
+        };
+        Login.Authorized += OnAuthorized;
+        Settings.SettingsChanged += OnSettingsChanged;
+        Settings.LogoutRequested += Logout;
+        Settings.LogFolderRequested += OpenLogFolder;
+        Settings.Closed += () => Cameras.SettingsButton.Focus();
+
+        _stallTimer.Tick += (_, _) => _wall.Tick();
+        _pauseTimer.Tick += (_, _) => PauseVideos();
+        SourceInitialized += (_, _) => ThemeManager.PaintTitleBar(this);
+        Loaded += (_, _) => Start();
+        StateChanged += (_, _) => OnWindowStateChanged();
+        Closing += OnClosing;
+        PreviewKeyDown += OnKeyDown;
     }
 
-    private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
+    private void Start()
     {
-        try
+        if (_demo)
         {
-            ConfigureApi(YooseeAppIdentity.Credentials);
-            _vaultContents = _vault.Load();
-            if (_vaultContents.Session is { } session)
-            {
-                StatusText.Text = "Sessão local carregada. Buscando câmeras...";
-                await RefreshDevicesAsync();
-            }
-            else
-            {
-                StatusText.Text = "Credenciais do aplicativo carregadas. Gere um QR Code para entrar.";
-            }
-        }
-        catch (CryptographicException)
-        {
-            StatusText.Text = "Não foi possível abrir a sessão local. Gere um novo QR Code para entrar novamente.";
-        }
-        catch (Exception exception)
-        {
-            ShowError(exception);
-        }
-    }
-
-    private async void LoginButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (_api is null)
-        {
-            StatusText.Text = "As credenciais do aplicativo não foram carregadas.";
+            Title += " (demonstração)";
+            _session = DemoVideoBackend.Session;
+            ShowCameras();
+            _ = LoadCamerasAsync();
             return;
         }
 
+        _api = new YooseeApiClient(YooseeAppIdentity.Credentials, _log);
         try
         {
-            _pollTimer.Stop();
-            _pollCancellation?.Cancel();
-            _challenge = await _api.CreateQrChallengeAsync(CancellationToken.None);
-            QrImage.Source = CreateQrImage(_challenge.Token);
-            QrExpiryText.Text = $"Escaneie com o Yoosee. Expira às {_challenge.ExpiresAt.ToLocalTime():HH:mm:ss}.";
-            StatusText.Text = "Aguardando autorização no celular...";
-            _pollCancellation = new CancellationTokenSource();
-            _pollTimer.Start();
+            _session = _vault.Load().Session;
         }
-        catch (Exception exception)
+        catch (Exception exception) when (exception is CryptographicException or IOException or System.Text.Json.JsonException)
         {
-            ShowError(exception);
+            _log.WriteException("Abrir a sessão salva", exception);
+            ShowLogin("O acesso salvo neste computador não pôde ser aberto. Escaneie o código para entrar de novo.");
+            return;
         }
+
+        if (_session is null)
+        {
+            ShowLogin(null);
+            return;
+        }
+        ShowCameras();
+        _ = LoadCamerasAsync();
     }
 
-    private async void PollTimer_Tick(object? sender, EventArgs e)
+    private void ShowLogin(string? reason)
     {
-        if (_pollInFlight || _challenge is null || _api is null || _pollCancellation is null)
-            return;
+        _loading++;
+        _stallTimer.Stop();
+        _wall.Disconnect();
+        SetFullScreen(false);
+        Settings.Visibility = Visibility.Collapsed;
+        Cameras.Visibility = Visibility.Collapsed;
+        Login.Visibility = Visibility.Visible;
+        Login.Start(_api, reason);
+    }
 
-        _pollInFlight = true;
+    private void ShowCameras()
+    {
+        Login.Stop();
+        Login.Visibility = Visibility.Collapsed;
+        Cameras.HideNotice();
+        Cameras.Visibility = Visibility.Visible;
+        _stallTimer.Start();
+    }
+
+    private async void OnAuthorized(YooseeSession session)
+    {
+        _session = session;
         try
         {
-            var result = await _api.PollQrChallengeAsync(_challenge, _pollCancellation.Token);
-            if (result.Status == QrPollStatus.Expired)
-            {
-                _pollTimer.Stop();
-                QrImage.Source = null;
-                QrExpiryText.Text = "O QR Code expirou. Gere um novo para tentar novamente.";
-                StatusText.Text = "QR Code expirado.";
+            _vault.Save(new VaultContents(session));
+        }
+        catch (Exception exception) when (exception is CryptographicException or IOException or UnauthorizedAccessException)
+        {
+            // O acesso vale até fechar o aplicativo; depois será preciso outro código.
+            _log.WriteException("Salvar a sessão", exception);
+        }
+        await LoadCamerasAsync(count =>
+        {
+            Login.ShowProgress(count == 1 ? "1 câmera encontrada" : $"{count} câmeras encontradas");
+            return Task.Delay(900);
+        });
+        if (Login.IsVisible && _session == session)
+            ShowCameras();
+    }
+
+    /// <param name="found">Chamado com a quantidade de câmeras antes de mostrar a grade.</param>
+    private async Task LoadCamerasAsync(Func<int, Task>? found = null)
+    {
+        if (_session is not { } session)
+            return;
+        var loading = ++_loading;
+        Cameras.HideNotice();
+        try
+        {
+            var devices = _demo ? DemoVideoBackend.Devices : await _api!.ListDevicesAsync(session, CancellationToken.None);
+            if (loading != _loading)
                 return;
-            }
-
-            if (result.Status == QrPollStatus.Authorized && result.Session is { } session)
+            if (found is not null)
             {
-                _pollTimer.Stop();
-                _vaultContents = new VaultContents(session);
-                _vault.Save(_vaultContents);
-                StatusText.Text = "Login autorizado. Carregando câmeras...";
-                await RefreshDevicesAsync();
+                await found(devices.Count);
+                if (loading != _loading)
+                    return;
+                ShowCameras();
             }
+            // Uma conta sem câmeras não conta como primeira montagem da grade.
+            _wallReady = devices.Count > 0;
+            _wall.SetDevices(devices, firstAccess: _settings.Slots is null);
+            if (!_wall.Online)
+                await _wall.ConnectAsync(session);
         }
         catch (OperationCanceledException)
         {
-            _pollTimer.Stop();
-        }
-        catch (HttpRequestException exception)
-        {
-            StatusText.Text = $"Falha de conexão durante a consulta do QR Code: {exception.Message}";
+            // Outra tentativa ou a tela Entrar tomou o lugar desta.
         }
         catch (Exception exception)
         {
-            _pollTimer.Stop();
-            ShowError(exception);
-        }
-        finally
-        {
-            _pollInFlight = false;
-        }
-    }
-
-    private async void RefreshButton_Click(object sender, RoutedEventArgs e)
-    {
-        try
-        {
-            await RefreshDevicesAsync();
-        }
-        catch (Exception exception)
-        {
-            ShowError(exception);
+            _log.WriteException("Carregar câmeras", exception);
+            if (loading != _loading)
+                return;
+            if (Login.IsVisible)
+                ShowCameras();
+            if (exception is HttpRequestException)
+                Cameras.ShowNotice("Não foi possível falar com o Yoosee. Verifique a internet deste computador.", canRetry: true);
+            else
+                Cameras.ShowNotice(exception.Message, canRetry: true, canLogin: exception is InvalidOperationException);
         }
     }
 
-    private async Task RefreshDevicesAsync()
+    private void OnWallChanged()
     {
-        if (_api is null || _vaultContents.Session is not { } session)
-        {
-            StatusText.Text = "Entre com QR Code para listar as câmeras.";
+        if (!_wallReady)
             return;
-        }
-
-        var devices = await _api.ListDevicesAsync(session, CancellationToken.None);
-        _devices.Clear();
-        foreach (var device in devices)
-            _devices.Add(device);
-        DeviceCountText.Text = devices.Count.ToString();
-        StatusText.Text = devices.Count == 0
-            ? "Nenhuma câmera foi retornada para esta conta."
-            : $"{devices.Count} câmera(s) carregada(s). Selecione uma para assistir.";
-    }
-
-    private async void PlayButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (DevicesList.SelectedItem is not YooseeDevice device || _vaultContents.Session is not { } session)
-        {
-            StatusText.Text = "Selecione uma câmera e entre na sua conta primeiro.";
+        var wall = _wall.Wall;
+        var state = $"{wall.Layout}|{wall.Selected}|{string.Join(",", wall.Slots)}";
+        if (state == _savedWall)
             return;
-        }
-
-        try
-        {
-            StopVideo();
-            if (!long.TryParse(session.AccessId, out var accessId))
-                throw new InvalidDataException("O identificador de sessão recebido não é numérico e não pode ser usado pelo SDK.");
-            if (!ulong.TryParse(device.DeviceId, out var deviceId))
-                throw new InvalidDataException("O identificador desta câmera não é numérico e não pode ser usado pelo SDK.");
-
-            _video = new NativeVideoClient();
-            _video.SetCallbacks(OnVideoStatus, OnVideoError);
-            _video.Register(accessId, session.AccessToken);
-            _video.StartLive(deviceId, VideoHost.WindowHandle);
-            VideoPlaceholder.Visibility = Visibility.Collapsed;
-            StatusText.Text = $"Conectando à câmera {device.Name}...";
-        }
-        catch (Exception exception)
-        {
-            StopVideo();
-            ShowError(exception);
-        }
+        _savedWall = state;
+        _settings.Layout = wall.Layout;
+        _settings.Selected = wall.Selected;
+        _settings.Slots = [.. wall.Slots];
+        SaveSettings();
     }
 
-    private void StopButton_Click(object sender, RoutedEventArgs e)
+    private void SaveSettings()
     {
-        StopVideo();
-        VideoPlaceholder.Visibility = Visibility.Visible;
-        StatusText.Text = "Transmissão encerrada.";
+        if (!_demo)
+            _settings.Save(AppSettings.DefaultPath);
     }
 
-    private void PtzLeftButton_Click(object sender, RoutedEventArgs e) => SendPtz(0);
-    private void PtzRightButton_Click(object sender, RoutedEventArgs e) => SendPtz(1);
-    private void PtzUpButton_Click(object sender, RoutedEventArgs e) => SendPtz(2);
-    private void PtzDownButton_Click(object sender, RoutedEventArgs e) => SendPtz(3);
-
-    private void SendPtz(int direction)
+    private void OpenSettings()
     {
-        if (_video is null)
-        {
-            StatusText.Text = "Inicie a transmissão antes de mover a câmera.";
-            return;
-        }
-
-        try
-        {
-            _video.SendPtz(direction);
-            StatusText.Text = "Comando de movimento enviado à câmera.";
-        }
-        catch (Exception exception)
-        {
-            ShowError(exception);
-        }
+        var devices = _wall.Devices.Count;
+        Settings.Open(_settings, devices == 1 ? "1 câmera nesta conta" : $"{devices} câmeras nesta conta");
     }
 
-    private void MuteButton_Click(object sender, RoutedEventArgs e)
+    private void OnSettingsChanged()
     {
-        if (_video is null)
+        if (!_demo && _log.Enabled != _settings.LogEnabled)
         {
-            StatusText.Text = "Inicie a transmissão antes de alterar o áudio.";
-            return;
+            _log.Enabled = true;
+            _log.Write(_settings.LogEnabled ? "Log ativado." : "Log desativado.");
+            _log.Enabled = _settings.LogEnabled;
         }
-
-        try
-        {
-            _audioMuted = !_audioMuted;
-            _video.SetMuted(_audioMuted);
-            MuteButton.Content = _audioMuted ? "Ativar áudio" : "Silenciar áudio";
-            StatusText.Text = _audioMuted ? "Áudio da câmera silenciado." : "Áudio da câmera ativado.";
-        }
-        catch (Exception exception)
-        {
-            _audioMuted = !_audioMuted;
-            ShowError(exception);
-        }
+        SaveSettings();
     }
 
-    private void TalkButton_PreviewMouseLeftButtonDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    private void Logout()
     {
-        if (_video is null || _talkActive)
-            return;
-        try
+        _session = null;
+        if (!_demo)
         {
-            _video.StartTalk();
-            _talkActive = true;
-            TalkButton.Content = "Falando… solte para parar";
-            StatusText.Text = "Sessão de intercom solicitada ao SDK. O envio de voz requer o encoder de captura compatível com este modelo de câmera.";
-        }
-        catch (Exception exception)
-        {
-            ShowError(exception);
-        }
-    }
-
-    private void TalkButton_PreviewMouseLeftButtonUp(object sender, System.Windows.Input.MouseButtonEventArgs e) => StopTalk();
-    private void TalkButton_LostMouseCapture(object sender, System.Windows.Input.MouseEventArgs e) => StopTalk();
-
-    private void StopTalk()
-    {
-        if (!_talkActive)
-            return;
-        _talkActive = false;
-        try
-        {
-            _video?.StopTalk();
-        }
-        catch (Exception exception)
-        {
-            ShowError(exception);
-        }
-        TalkButton.Content = "Segure para falar";
-    }
-
-    private void OnVideoStatus(int status)
-    {
-        Dispatcher.BeginInvoke(new Action(() =>
-        {
-            if (status == 2)
-                StatusText.Text = "Preparando a transmissão...";
-            else if (status == 5)
+            try
             {
-                VideoPlaceholder.Visibility = Visibility.Collapsed;
-                StatusText.Text = "Transmissão ao vivo.";
+                _vault.Save(new VaultContents(null));
             }
-            else if (status == 7)
+            catch (Exception exception) when (exception is CryptographicException or IOException or UnauthorizedAccessException)
             {
-                VideoPlaceholder.Visibility = Visibility.Visible;
-                StatusText.Text = "Transmissão encerrada.";
+                _log.WriteException("Apagar a sessão", exception);
+                Settings.Close();
+                Cameras.ShowNotice("O acesso salvo não pôde ser apagado deste computador. Tente sair de novo.");
+                return;
             }
-        }));
+        }
+        ShowLogin(null);
     }
 
-    private void OnVideoError(int error)
+    private void OpenLogFolder()
     {
-        Dispatcher.BeginInvoke(new Action(() =>
+        try
         {
-            VideoPlaceholder.Visibility = Visibility.Visible;
-            StatusText.Text = $"O SDK não conseguiu iniciar a câmera. Código: {error}.";
-        }));
+            Directory.CreateDirectory(_log.Folder);
+            Process.Start(new ProcessStartInfo(_log.Folder) { UseShellExecute = true });
+        }
+        catch (Exception exception)
+        {
+            Settings.Close();
+            Cameras.ShowNotice(exception.Message);
+        }
     }
 
-    private void DevicesList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    private void OnWindowStateChanged()
     {
-        if (DevicesList.SelectedItem is YooseeDevice device)
-            StatusText.Text = $"Câmera selecionada: {device.Name}";
+        var minimized = WindowState == WindowState.Minimized;
+        _pauseTimer.Stop();
+        _wall.SetMinimized(minimized);
+        if (minimized && _settings.PauseWhenMinimized)
+            _pauseTimer.Start();
+        if (!minimized)
+        {
+            Cameras.SetPaused(false);
+            _wall.SetSuspended(false);
+        }
     }
 
-    private void ConfigureApi(AppCredentials credentials)
+    private void PauseVideos()
     {
-        _api?.Dispose();
-        _api = new YooseeApiClient(credentials);
+        _pauseTimer.Stop();
+        _log.Write("Vídeos pausados com a janela minimizada.");
+        Cameras.SetPaused(true);
+        _wall.SetSuspended(true);
     }
 
-    private static BitmapSource CreateQrImage(string token)
+    private void SetFullScreen(bool fullScreen)
     {
-        using var generator = new QRCodeGenerator();
-        using var data = generator.CreateQrCode(token, QRCodeGenerator.ECCLevel.Q);
-        var bytes = new PngByteQRCode(data).GetGraphic(8);
-        using var stream = new MemoryStream(bytes);
-        var image = new BitmapImage();
-        image.BeginInit();
-        image.CacheOption = BitmapCacheOption.OnLoad;
-        image.StreamSource = stream;
-        image.EndInit();
-        image.Freeze();
-        return image;
-    }
-
-    private void StopVideo()
-    {
-        StopTalk();
-        if (_video is null)
+        if (fullScreen == (WindowStyle == WindowStyle.None))
             return;
-        try
-        {
-            _video.Stop();
-            _video.Unregister();
-            _video.Dispose();
-        }
-        catch
-        {
-            // A falha ao encerrar não deve impedir o fechamento da janela.
-        }
-        _video = null;
-        _audioMuted = false;
-        MuteButton.Content = "Silenciar áudio";
+        // Passa por Normal para o Windows recalcular o tamanho e cobrir a barra de tarefas.
+        WindowState = WindowState.Normal;
+        WindowStyle = fullScreen ? WindowStyle.None : WindowStyle.SingleBorderWindow;
+        if (fullScreen)
+            WindowState = WindowState.Maximized;
+        Cameras.SetFullScreen(fullScreen);
     }
 
-    private void ShowError(Exception exception)
+    private void OnKeyDown(object sender, KeyEventArgs e)
     {
-        StatusText.Text = exception.Message;
+        if (!Cameras.IsVisible || Keyboard.Modifiers != ModifierKeys.None)
+            return;
+        if (Settings.IsVisible)
+        {
+            if (e.Key == Key.Escape)
+            {
+                Settings.Close();
+                e.Handled = true;
+            }
+            return;
+        }
+
+        if (e.Key == Key.F11)
+            SetFullScreen(WindowStyle != WindowStyle.None);
+        else if (e.Key == Key.Escape && _wall.Wall.Expanded)
+            _wall.SetExpanded(false);
+        else if (e.Key == Key.Escape && WindowStyle == WindowStyle.None)
+            SetFullScreen(false);
+        else if (Keyboard.FocusedElement is TextBox)
+            return;
+        else if (e.Key is >= Key.D1 and <= Key.D8)
+            _wall.Select(e.Key - Key.D1);
+        else if (e.Key is >= Key.NumPad1 and <= Key.NumPad8)
+            _wall.Select(e.Key - Key.NumPad1);
+        else if (e.Key == Key.M && !e.IsRepeat)
+        {
+            if (_wall.SelectedFeed?.CanControl == true)
+                _wall.ToggleSound();
+        }
+        else if (e.Key is Key.Left or Key.Right or Key.Up or Key.Down)
+        {
+            // Segurar a seta não acumula movimentos na câmera.
+            if (!e.IsRepeat)
+                _wall.Move(e.Key switch { Key.Left => 0, Key.Right => 1, Key.Up => 2, _ => 3 });
+        }
+        else
+            return;
+        e.Handled = true;
     }
 
-    private void MainWindow_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
+    /// <summary>
+    /// Encerrar costuma levar cerca de 1 segundo. Se o SDK não devolver o controle, o processo é
+    /// finalizado em vez de ficar invisível, ocupando memória; as preferências já estão salvas.
+    /// </summary>
+    private void StartExitWatchdog() => new Thread(() =>
     {
-        _pollTimer.Stop();
-        _pollCancellation?.Cancel();
-        StopVideo();
+        Thread.Sleep(TimeSpan.FromSeconds(6));
+        _log.Write("O encerramento não terminou em 6 segundos; processo finalizado.");
+        Process.GetCurrentProcess().Kill();
+    }) { IsBackground = true, Name = "Encerramento" }.Start();
+
+    private void OnClosing(object? sender, CancelEventArgs e)
+    {
+        // Encerrar o SDK leva um instante; a janela some antes.
+        Hide();
+        Login.Stop();
+        _stallTimer.Stop();
+        _pauseTimer.Stop();
+        _wallReady = false;
+        StartExitWatchdog();
+        _log.Write("Encerrando os vídeos.");
+        _wall.Dispose();
         _api?.Dispose();
-    }
-}
-
-internal sealed class NativeVideoClient : IDisposable
-{
-    private readonly object _instance;
-    private readonly Type _type;
-    private Action<int>? _statusCallback;
-    private Action<int>? _errorCallback;
-
-    public NativeVideoClient()
-    {
-        var path = Path.Combine(AppContext.BaseDirectory, "VideoBridge.dll");
-        if (!File.Exists(path))
-            throw new FileNotFoundException("A ponte nativa VideoBridge.dll não foi encontrada. Compile a solução com o SDK IoTVideo PC instalado.", path);
-
-        var assembly = Assembly.LoadFrom(path);
-        _type = assembly.GetType("YooseeModern.VideoBridge.VideoSdkBridge", throwOnError: true)!;
-        _instance = Activator.CreateInstance(_type)
-            ?? throw new InvalidOperationException("Não foi possível inicializar a ponte do SDK de vídeo.");
-    }
-
-    public void Register(long accessId, string accessToken) => Invoke("Register", accessId, accessToken);
-    public void StartLive(ulong deviceId, IntPtr windowHandle) => Invoke("StartLive", deviceId, windowHandle);
-    public void Stop() => Invoke("Stop");
-    public void Unregister() => Invoke("Unregister");
-    public void SetMuted(bool muted) => Invoke("SetMuted", muted);
-    public void SendPtz(int direction) => Invoke("SendPtz", direction);
-    public void StartTalk() => Invoke("StartTalk");
-    public void StopTalk() => Invoke("StopTalk");
-
-    public void SetCallbacks(Action<int> statusCallback, Action<int> errorCallback)
-    {
-        _statusCallback = statusCallback;
-        _errorCallback = errorCallback;
-        Invoke("SetCallbacks", statusCallback, errorCallback);
-    }
-
-    private void Invoke(string method, params object[] arguments)
-    {
-        try
-        {
-            var target = _type.GetMethod(method) ?? throw new MissingMethodException(_type.FullName, method);
-            target.Invoke(_instance, arguments);
-        }
-        catch (TargetInvocationException exception) when (exception.InnerException is not null)
-        {
-            ExceptionDispatchInfo.Capture(exception.InnerException).Throw();
-            throw;
-        }
-    }
-
-    public void Dispose()
-    {
-        if (_instance is IDisposable disposable)
-            disposable.Dispose();
+        _log.Write("Aplicativo encerrado.");
     }
 }

@@ -3,7 +3,7 @@ using System.Xml.Linq;
 using YooseeModern.Core;
 using YooseeModern.Video;
 
-static class WallTests
+static partial class WallTests
 {
     public static int Run()
     {
@@ -30,7 +30,7 @@ static class WallTests
             ("Temas têm as mesmas cores e contraste legível", ThemesAreComplete),
         };
         var failures = 0;
-        foreach (var (name, run) in cases)
+        foreach (var (name, run) in cases.Concat(RecordingCases))
         {
             try { run(); Console.WriteLine("PASSOU: " + name); }
             catch (Exception error) { failures++; Console.WriteLine($"FALHOU: {name}: {error.GetType().Name}: {error.Message}"); }
@@ -316,8 +316,8 @@ static class WallTests
         {
             Check(expected.SequenceEqual(colors.Keys.Order()), $"{name} não tem as mesmas cores");
             foreach (var back in new[] { "Background", "Panel", "PanelRaised", "Glass" })
-                foreach (var front in new[] { "Text", "TextMuted", "Failure", "Selection" })
-                    if (!(back == "PanelRaised" && front == "Failure"))
+                foreach (var front in new[] { "Text", "TextMuted", "Failure", "Selection", "Motion" })
+                    if (!(back == "PanelRaised" && front == "Failure") && !(back != "Glass" && front == "Motion"))
                         Check(Contrast(colors[front], colors[back]) >= 4.5,
                             $"{name}: {front} sobre {back} = {Contrast(colors[front], colors[back]):0.00}");
             Check(Contrast(colors["OnSelection"], colors["Selection"]) >= 4.5, $"{name}: texto sobre a seleção");
@@ -396,6 +396,48 @@ static class WallTests
         {
             Link = linkChanged;
             linkChanged(ServerLink.Online);
+        }
+
+        public Action<RecordingAnswer<long>>? Days { get; private set; }
+        public Action<RecordingAnswer<Recording>>? Files { get; private set; }
+        public List<string> Requests { get; } = [];
+        public Action<uint, bool, string>? Service { get; private set; }
+        public List<string> Sent { get; } = [];
+        /// <summary>Resposta que chega antes de o pedido voltar, como a conexão pode fazer.</summary>
+        public string? Immediate { get; set; }
+
+        public void ListenService(Action<uint, bool, string> answered) => Service = answered;
+
+        public uint SendService(string topic, string message)
+        {
+            Sent.Add(message);
+            if (Immediate is { } answer)
+                Service!((uint)Sent.Count, false, answer);
+            return (uint)Sent.Count;
+        }
+        public List<FakePlayback> Playbacks { get; } = [];
+
+        public void ListenRecordings(Action<RecordingAnswer<long>> days, Action<RecordingAnswer<Recording>> recordings) =>
+            (Days, Files) = (days, recordings);
+
+        public bool RequestRecordingDays(ulong deviceId, long from, long to)
+        {
+            Requests.Add($"days {deviceId} {from} {to}");
+            return true;
+        }
+
+        public bool RequestRecordings(ulong deviceId, long from, long to)
+        {
+            Requests.Add($"files {deviceId} {from} {to}");
+            return true;
+        }
+
+        public IPlaybackStream CreatePlayback(IVideoFrames frames, Action<int> statusChanged, Action<int> failed,
+            Action<long> timeChanged, Action ended)
+        {
+            var playback = new FakePlayback(statusChanged, timeChanged);
+            Playbacks.Add(playback);
+            return playback;
         }
 
         public void Disconnect() { }

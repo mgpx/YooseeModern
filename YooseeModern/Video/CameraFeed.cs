@@ -16,7 +16,7 @@ public enum FeedState
 /// Uma câmera aberta em um quadro. Deve ser usada na thread da interface; <paramref name="post"/>
 /// leva os avisos do SDK para ela.
 /// </summary>
-public sealed class CameraFeed : IDisposable
+public sealed class CameraFeed : IVideoSource, IDisposable
 {
     // Estados do player informados pelo SDK.
     private const int StatusPlaying = 5;
@@ -54,6 +54,8 @@ public sealed class CameraFeed : IDisposable
     public FeedState State { get; private set; } = FeedState.Idle;
     public VideoQuality Quality { get; private set; } = VideoQuality.Standard;
     public bool Muted { get; private set; } = true;
+    public bool FramesUsable => State != FeedState.Closed;
+    public bool ShowsImages => State is not (FeedState.Closed or FeedState.Idle);
     public bool CanControl => State == FeedState.Live;
 
     public event Action<CameraFeed>? Changed;

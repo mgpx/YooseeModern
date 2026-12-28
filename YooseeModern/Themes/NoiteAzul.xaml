@@ -11,5 +11,6 @@
     <SolidColorBrush x:Key="TextMuted" Color="#AEBBD4" />
     <SolidColorBrush x:Key="Selection" Color="#7DB1FF" />
     <SolidColorBrush x:Key="OnSelection" Color="#0E1626" />
+    <SolidColorBrush x:Key="Motion" Color="#FFA62B" />
     <SolidColorBrush x:Key="Failure" Color="#FF9A8C" />
 </ResourceDictionary>

@@ -5,11 +5,11 @@ using System.Windows.Threading;
 
 namespace YooseeModern.Video;
 
-/// <summary>Desenha uma câmera. Reaproveita a mesma imagem e pula quadros se a tela atrasar.</summary>
+/// <summary>Desenha uma câmera ou gravação. Reaproveita a mesma imagem e pula quadros se a tela atrasar.</summary>
 public sealed class VideoSurface : FrameworkElement
 {
     private readonly Action _present;
-    private CameraFeed? _feed;
+    private IVideoSource? _feed;
     private WriteableBitmap? _bitmap;
     private int _pending;
 
@@ -22,7 +22,7 @@ public sealed class VideoSurface : FrameworkElement
 
     public int PresentedFrames { get; private set; }
 
-    public CameraFeed? Feed
+    public IVideoSource? Feed
     {
         get => _feed;
         set
@@ -48,7 +48,7 @@ public sealed class VideoSurface : FrameworkElement
 
     private void UpdateTargetSize()
     {
-        if (_feed is null || _feed.State == FeedState.Closed || ActualWidth < 1 || ActualHeight < 1)
+        if (_feed is null || !_feed.FramesUsable || ActualWidth < 1 || ActualHeight < 1)
             return;
         var dpi = VisualTreeHelper.GetDpi(this);
         _feed.Frames.SetTargetSize((int)(ActualWidth * dpi.DpiScaleX), (int)(ActualHeight * dpi.DpiScaleY));
@@ -63,7 +63,7 @@ public sealed class VideoSurface : FrameworkElement
     private void Present()
     {
         Volatile.Write(ref _pending, 0);
-        if (_feed is null || _feed.State is FeedState.Closed or FeedState.Idle || !IsVisible)
+        if (_feed is null || !_feed.ShowsImages || !IsVisible)
             return;
         var (width, height) = _feed.Frames.Size;
         if (width == 0 || height == 0)

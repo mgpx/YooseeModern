@@ -26,6 +26,124 @@ public sealed class DemoVideoBackend : IVideoBackend
     public IVideoStream CreateStream(IVideoFrames frames, Action<int> statusChanged, Action<int> failed) =>
         new Stream((NativeVideoBackend.Frames)frames, statusChanged, failed);
 
+    // Quintal não tem cartão; Depósito, desligado, não responde.
+    private const ulong EmptyCardId = 3;
+    private Action<RecordingAnswer<long>>? _days;
+    private Action<RecordingAnswer<Recording>>? _recordings;
+
+    public void ListenRecordings(Action<RecordingAnswer<long>> days, Action<RecordingAnswer<Recording>> recordings) =>
+        (_days, _recordings) = (days, recordings);
+
+    public bool RequestRecordingDays(ulong deviceId, long from, long to)
+    {
+        var today = DateTime.Now.Date;
+        var days = deviceId == EmptyCardId ? [] : Enumerable.Range(0, 12).Where(back => back is not (3 or 7))
+            .Select(back => new DateTimeOffset(DateTime.SpecifyKind(today.AddDays(-back), DateTimeKind.Utc)).ToUnixTimeMilliseconds()).ToArray();
+        Answer(_days, deviceId, days);
+        return true;
+    }
+
+    public bool RequestRecordings(ulong deviceId, long from, long to)
+    {
+        var items = new List<Recording>();
+        var random = new Random((int)(from / 86_400_000) + (int)deviceId);
+        var now = DateTimeOffset.Now.ToUnixTimeMilliseconds();
+        var back = (DateTime.Now.Date - DateTimeOffset.FromUnixTimeMilliseconds(from).LocalDateTime.Date).Days;
+        if (deviceId != EmptyCardId && back is >= 0 and < 12 and not (3 or 7))
+            for (var time = from + 600_000; time + 60_000 < Math.Min(to, now); time += 60_000)
+                // As câmeras pares gravam direto; as ímpares, só alarmes.
+                if (deviceId % 2 == 0 || random.Next(30) == 0)
+                    items.Add(new Recording(time, time + 60_000, deviceId % 2 == 0 ? "allday" : "alarm"));
+        Answer(_recordings, deviceId, items);
+        return true;
+    }
+
+    private Action<uint, bool, string>? _service;
+    private uint _requests;
+
+    public void ListenService(Action<uint, bool, string> answered) => _service = answered;
+
+    /// <summary>Movimentos fictícios, alguns fora das gravações, no formato do servidor.</summary>
+    public uint SendService(string topic, string message)
+    {
+        using var document = System.Text.Json.JsonDocument.Parse(message);
+        var data = document.RootElement.GetProperty("data");
+        var id = ulong.Parse(data.GetProperty("devId").GetString()!);
+        long from = data.GetProperty("startTime").GetInt64(), to = data.GetProperty("endTime").GetInt64();
+        var random = new Random((int)(from / 86_400) + (int)id);
+        var now = Math.Min(to, DateTimeOffset.Now.ToUnixTimeSeconds());
+        var list = new List<object>();
+        for (var time = from + 1200; id != EmptyCardId && time < now; time += random.Next(300, 5400))
+            list.Add(new { alarmId = time.ToString(), startTime = time, endTime = time + random.Next(6, 90), firstAlarmType = 1, imgUrlSuffix = "" });
+        var answer = System.Text.Json.JsonSerializer.Serialize(new { code = 0, data = new { imgUrlPrefix = "", list, pageEnd = true } });
+        var request = ++_requests;
+        _ = Task.Delay(700).ContinueWith(_ => _service?.Invoke(request, id == OfflineId, answer));
+        return request;
+    }
+
+    public IPlaybackStream CreatePlayback(IVideoFrames frames, Action<int> statusChanged, Action<int> failed,
+        Action<long> timeChanged, Action ended) =>
+        new Playback(new Stream((NativeVideoBackend.Frames)frames, _ => { }, failed), statusChanged, timeChanged);
+
+    private static async void Answer<T>(Action<RecordingAnswer<T>>? listener, ulong deviceId, IReadOnlyList<T> items)
+    {
+        await Task.Delay(deviceId == OfflineId ? 2500 : 500).ConfigureAwait(false);
+        listener?.Invoke(deviceId == OfflineId ? new(true, "", []) : new(false, deviceId.ToString(), items));
+    }
+
+    private sealed class Playback(Stream images, Action<int> statusChanged, Action<long> timeChanged) : IPlaybackStream
+    {
+        private const int Step = 100;
+        private readonly object _lock = new();
+        private Timer? _clock;
+        private long _time;
+        private float _speed = 1;
+        private bool _paused;
+
+        public void Start(ulong deviceId, long fileStart, long position)
+        {
+            _time = position;
+            images.Start(deviceId, VideoQuality.High);
+            statusChanged(5);
+            _clock = new Timer(_ => Advance(), null, Step, Step);
+        }
+
+        private void Advance()
+        {
+            lock (_lock)
+                if (!_paused)
+                    timeChanged(_time += (long)(Step * _speed));
+        }
+
+        public void Seek(long fileStart, long position)
+        {
+            lock (_lock)
+                _time = position;
+            statusChanged(5);
+        }
+
+        public void SetSpeed(float speed) => _speed = speed;
+        public void SetMuted(bool muted) { }
+
+        public void Pause()
+        {
+            _paused = true;
+            statusChanged(6);
+        }
+
+        public void Resume()
+        {
+            _paused = false;
+            statusChanged(5);
+        }
+
+        public void Dispose()
+        {
+            _clock?.Dispose();
+            images.Dispose();
+        }
+    }
+
     private sealed class Stream(NativeVideoBackend.Frames frames, Action<int> statusChanged, Action<int> failed) : IVideoStream
     {
         private readonly object _lock = new();

@@ -1,83 +1,127 @@
 # Yoosee Modern
 
-Cliente Windows em WPF para login por QR Code, listagem de câmeras e visualização ao vivo. A ponte C++/CLI integra o aplicativo ao SDK IoTVideo PC.
+**English** | [Português](README.pt-BR.md)
 
-## Requisitos
+An unofficial Windows client for Yoosee cameras: live view, SD card recordings and a motion timeline. Built with WPF on .NET 10, with a C++/CLI bridge to the IoTVideo PC SDK.
 
-- Windows x64.
-- .NET 10 SDK e destino WPF.
-- Visual Studio 2022 com ferramentas C++ para desktop e suporte a C++/CLI para .NET.
-- SDK IoTVideo PC x64 obtido por uma fonte autorizada. Os binários do SDK não são versionados neste repositório.
-- Runtime x64 do Visual C++ na máquina de execução.
+> This project is not affiliated with or endorsed by Yoosee or Gwell/GWTimes. Use it only with cameras on your own account. The interface is currently in Brazilian Portuguese.
 
-## Compilar
+## Features
 
-Informe a pasta do SDK, que deve conter `Bin\IotVideoSDK.dll`, `Bin\IotVideoSDK.lib`, `IotVideoSDK\interface` e `IotVideoDemo`:
+- **Sign in** by scanning a QR code with the Yoosee mobile app.
+- **Live view** in grids of 1, 2, 4, 6 or 8 cameras, with full screen, audio and PTZ controls.
+- **SD card recordings**, with a calendar, a list of clips and a 24-hour timeline.
+- **Motion highlights** on the timeline, with a photo on hover and previous/next buttons.
+- **Timeline zoom**, from the whole day down to 10 minutes.
+- **Two themes**, and a **demo mode** that needs no account or camera.
 
-```powershell
-.\Build-YooseeModern.ps1 -Configuration Release -IoTVideoSdkRoot 'C:\caminho\para\IoTVideo-PC'
-```
+## SDK used
 
-Se a pasta estiver em `vendor\IoTVideo-PC` ou ao lado desta pasta do repositório, o script tenta encontrá-la automaticamente. Os binários do SDK são ignorados pelo Git; obtenha-os separadamente e confirme os termos de distribuição antes de compartilhá-los.
+Video is handled by the IoTVideo PC SDK from GWTimes: **https://github.com/GWTimes/IoTVideo-PC**
 
-## Credenciais locais
+- **The public version is not enough.** That repository dates from 2020; its DLL looks for cameras on a different server and has a different interface. This project uses the newer `IotVideoSDK.dll` (7,926,784 bytes, built June 6, 2024) that ships with the Yoosee PC client.
+- **The header needs changes.** There is no public header for the newer DLL, so the build uses the 2020 one, adapted to the functions the DLL exports. See [Preparing the SDK](#preparing-the-sdk).
+- **The SDK is not included.** Its repository states no license. Get it separately and check its terms before redistributing it.
 
-As credenciais do aplicativo estão incorporadas ao cliente. Na inicialização, o aplicativo define `YOOSEE_APP_ID` e `YOOSEE_APP_TOKEN` apenas no ambiente do próprio processo, substituindo valores herdados. Não é necessário configurar essas variáveis manualmente.
+## Requirements
 
-A sessão de usuário autorizada é salva localmente e protegida com DPAPI do Windows.
+- Windows x64
+- .NET 10 SDK
+- Visual Studio 2022 with C++ desktop tools and C++/CLI support for .NET
+- The IoTVideo SDK, prepared as described below
+- Visual C++ x64 runtime on the machine that runs the app
 
-## Recursos
+## Preparing the SDK
 
-- Login por QR Code e consulta da autorização.
-- Listagem de dispositivos da conta.
-- Vídeo ao vivo pelo SDK PC.
-- Comandos PTZ e reprodução do áudio recebido.
-- Controles de mute e início/fim da sessão de intercom. O envio efetivo do microfone ainda depende de um encoder compatível com o modelo da câmera.
+1. Download [GWTimes/IoTVideo-PC](https://github.com/GWTimes/IoTVideo-PC) into `vendor\IoTVideo-PC`.
+2. Replace `Bin\IotVideoSDK.dll` with the newer version described above.
+3. Create a `.def` file listing the functions that DLL exports, then recreate the `.lib` from a Visual Studio developer prompt:
 
-O login depende dos endpoints Yoosee e da aceitação das credenciais de aplicativo pelo serviço. O cliente não inclui o executável nem os PDBs do Yoosee original.
+   ```powershell
+   lib /machine:x64 /def:IotVideoSDK.def /out:IotVideoSDK.lib
+   ```
 
-## Testes do QR Code
+4. Adapt `IotVideoSDK\interface\IoTVideoPlayer.h` to those exports. The calls the bridge needs are in `VideoBridge/VideoBridge.cpp`. Recordings and motion history also need:
 
-Execute `dotnet run --project YooseeModern.Tests/YooseeModern.Tests.csproj`. O executor retorna código diferente de zero em caso de falha. Os cenários usam respostas HTTP simuladas, sem acessar o serviço.
+   ```cpp
+   struct PlaybackNode    { uint64_t startTime; uint64_t endTime; std::string recordType; };
+   struct PLaybackMessage { std::string deviceId; std::vector<PlaybackNode> nodes; };
+   struct RecordDateList  { std::string deviceId; std::vector<uint64_t> dates; };
 
-Quando a URL de consulta é rejeitada, a mensagem informa sua classificação e, quando reconhecido, o esquema. O conteúdo do endereço, os parâmetros e os tokens são omitidos. Esse diagnóstico permite investigar a resposta real ao tentar gerar um QR Code na interface.
+   // In IoTVideoSdk:
+   unsigned int sendServiceMesg(std::string topic, std::string message);
+   void addSendServiceRespListener(std::function<void(unsigned int, unsigned short, void*, unsigned int)> fn);
+   ```
 
-URLs de consulta retornadas com HTTP são convertidas para HTTPS, preservando o destino, o caminho e os parâmetros. A porta HTTP padrão é substituída pela porta HTTPS padrão; portas explícitas não padrão são preservadas. Não há tentativa alternativa por HTTP e a validação do certificado permanece ativa. A compatibilidade do servidor com HTTPS precisa ser confirmada na execução real.
-
-## Consulta do QR Code e lista de câmeras
-
-O servidor retém a consulta do QR Code até haver autorização; sem ela, responde HTTP 504 após cerca de 60 segundos. Por isso a consulta usa como prazo a validade do QR Code, e falhas temporárias são repetidas até a autorização ou a expiração. As demais chamadas têm prazo de 20 segundos.
-
-A lista de câmeras é assinada como no Yoosee original (`Core/RequestSigner.cs`). Só os 96 primeiros caracteres do `accessToken` são enviados; os 32 seguintes formam a chave HMAC-SHA1. A sessão local guarda o token completo.
-
-## Log de diagnóstico
-
-Marque "Registrar log" na parte inferior da janela antes de gerar o QR Code. A opção começa desligada a cada execução. Os arquivos ficam em `%LOCALAPPDATA%\YooseeModern\logs`, um por dia, e podem ser abertos pelo botão "Abrir pasta de logs". Eles registram etapa, host e caminho, status HTTP, duração, código e mensagem do serviço e nomes dos campos recebidos. Tokens, assinatura, parâmetros e identificadores de conta e de câmera são omitidos.
-
-## Vídeo ao vivo e versão do SDK
-
-A ponte usa a `IotVideoSDK.dll` de 7.926.784 bytes (compilada em 06/06/2024) que acompanha o Yoosee. A versão pública de 2020 não serve: procura as câmeras em outro servidor e tem outra interface. Como não há cabeçalho público da versão nova, a compilação usa uma cópia local em `vendor/IoTVideo-PC` com o de 2020 ajustado às funções exportadas pela DLL, listadas em `Bin/IotVideoSDK.def`. Essa pasta não é versionada, por conter código de terceiros; quem clonar o projeto precisa obter o SDK e fazer o mesmo ajuste. Para recriar a `.lib`:
+## Build
 
 ```powershell
-lib /machine:x64 /def:IotVideoSDK.def /out:IotVideoSDK.lib
+.\Build-YooseeModern.ps1 -Configuration Release
 ```
 
-O SDK só abre câmeras depois que o servidor informa estado 1 (online). O estado 3 indica que a sessão foi encerrada por outro login da conta, como no Yoosee do PC; nesse caso é preciso gerar outro QR Code. A lista de câmeras pode continuar funcionando mesmo com a sessão de vídeo encerrada.
+If the SDK is somewhere else, add `-IoTVideoSdkRoot 'C:\path\to\IoTVideo-PC'`. The app is written to `YooseeModern\bin\Release\net10.0-windows`.
 
-O SDK escreve diagnósticos na saída padrão, inclusive o token de acesso. Não redirecione a saída do aplicativo para arquivo.
+To try the interface with fictional cameras, with no account or network access:
 
-## Interface
+```powershell
+.\YooseeModern\bin\Release\net10.0-windows\YooseeModern.exe --demo
+```
 
-- **Entrar:** o QR Code aparece sozinho e se renova até 5 vezes.
-- **Câmeras:** grades de 1, 2, 4, 6 e 8. Um clique seleciona a câmera, e a barra de baixo vale só para ela.
-- **Atalhos:** `1` a `8` selecionam, setas movem a câmera, `M` liga o som, `F11` abre a tela cheia e `Esc` volta.
-- **Qualidade:** a grade usa SD (640x360); a câmera ampliada ou sozinha usa HD.
-- **Preferências:** ficam em `%LOCALAPPDATA%\YooseeModern\settings.json`, separadas da sessão criptografada.
-- **Temas:** cada arquivo de `YooseeModern/Themes` é um tema. Para criar outro, copie um deles, mude `ThemeName` e as cores e recompile.
-- **Demonstração:** `YooseeModern.exe --demo` abre câmeras fictícias, sem conta, sem rede e sem gravar preferências.
+## Shortcuts
 
-## Licença
+**Live view**
 
-O código próprio deste projeto é distribuído sob a licença MIT; veja [LICENSE](LICENSE).
+- `1` to `8`: select a camera
+- Arrow keys: move the camera
+- `M`: sound
+- `F11`: full screen
+- `Esc`: go back
 
-A licença não cobre o conteúdo de `vendor/`, o SDK IoTVideo nem a marca Yoosee, que pertencem aos respectivos titulares e seguem seus próprios termos.
+**Recordings**
+
+- `Space`: play or pause
+- `←` / `→`: skip 10 seconds
+- `P` / `N`: previous or next motion
+- Mouse wheel, `+` / `-`: zoom the timeline
+- Drag, or `Shift` + wheel: move the timeline
+- `0`: show the whole day
+- `M`: sound
+- `Esc`: back to live view
+
+## Known limitations
+
+- **Unofficial services:** sign-in, the camera list and motion history depend on Yoosee servers and may stop working if they change.
+- **One session at a time:** signing in to the same account on another PC client can end the video session. Scan a new QR code to reconnect.
+- **Motion history:** the server keeps about 7 days. For older dates, only cameras that record on alarm show motion.
+- **Playback start:** cameras can only start at certain points in a recording. One night recording started 21 seconds before the requested time.
+- **Fast playback:** only 4x, at about one image per second. It sometimes freezes, and the app then reopens the video.
+- **Intercom:** the controls exist, but sending microphone audio still needs an encoder compatible with the camera.
+- **Not implemented:** downloading or deleting recordings, and reading an SD card inserted in the PC.
+
+## Privacy and security
+
+- The session is stored on your PC, encrypted with Windows DPAPI.
+- Motion photos are kept in memory only.
+- Diagnostic logging is off by default. Logs omit tokens, signatures and account or camera identifiers.
+- **Do not redirect the app's standard output to a file:** the SDK writes the access token there.
+
+## Tests
+
+```powershell
+dotnet run --project YooseeModern.Tests/YooseeModern.Tests.csproj
+```
+
+The tests use simulated responses and need no account, camera or SDK. The exit code is nonzero if any test fails.
+
+## Technical notes
+
+- **Camera list:** requests are signed as in the original client (`Core/RequestSigner.cs`). Only the first 96 characters of `accessToken` are sent; the next 32 form the HMAC-SHA1 key.
+- **QR code:** the server holds the request until sign-in is authorized, or answers HTTP 504 after about 60 seconds. The app keeps trying until the code expires.
+- **Connection:** the SDK opens cameras only after the server reports state 1 (online). State 3 means another sign-in ended the session.
+- **Playback speed:** the SDK plays 15 fps recordings about 33% too fast. The bridge holds each frame until its time (`FrameRenderer::setPaced`).
+- **Recording queries:** they run one at a time, because SDK answers do not identify the request.
+- **Themes:** each file in `YooseeModern/Themes` is a theme. To add one, copy a file, change `ThemeName` and the colors, and rebuild.
+
+## License
+
+The code in this repository is under the [MIT License](LICENSE). The license does not cover the IoTVideo SDK, anything in `vendor/`, or the Yoosee name and brand, which belong to their respective owners.

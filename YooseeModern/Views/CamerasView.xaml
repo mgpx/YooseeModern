@@ -92,6 +92,7 @@
                 <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                     <ToggleButton x:Name="SoundButton" Content="Som" ToolTip="Ouvir a câmera selecionada (M)" Style="{StaticResource FlatButton}" Checked="SoundButton_Changed" Unchecked="SoundButton_Changed" />
                     <ToggleButton x:Name="QualityButton" Content="HD" Style="{StaticResource FlatButton}" Checked="QualityButton_Changed" Unchecked="QualityButton_Changed" />
+                    <Button x:Name="RecordingsButton" Content="Gravações" ToolTip="Ver o que está no cartão desta câmera" Style="{StaticResource FlatButton}" Click="RecordingsButton_Click" />
                     <Button x:Name="ExpandButton" Content="Ampliar" ToolTip="Clique duplo na câmera" Style="{StaticResource FlatButton}" Click="ExpandButton_Click" />
                     <Button x:Name="CloseButton" Content="Fechar" ToolTip="Tirar esta câmera da grade" Style="{StaticResource FlatButton}" Click="CloseButton_Click" />
                 </StackPanel>

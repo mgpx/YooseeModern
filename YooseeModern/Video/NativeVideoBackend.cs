@@ -52,6 +52,29 @@ public sealed class NativeVideoBackend : IVideoBackend
     public IVideoStream CreateStream(IVideoFrames frames, Action<int> statusChanged, Action<int> failed) =>
         new Stream((Frames)frames, statusChanged, failed);
 
+    public void ListenRecordings(Action<RecordingAnswer<long>> days, Action<RecordingAnswer<Recording>> recordings) =>
+        Bind<Action<Action<int, string, long[]>, Action<int, string, long[], string[]>>>(BridgeType("VideoSession"), null, "ListenRecordings")(
+            (error, deviceId, items) => days(new(error != 0, deviceId, items)),
+            (error, deviceId, times, types) => recordings(new(error != 0, deviceId,
+                types.Select((type, index) => new Recording(times[index * 2], times[index * 2 + 1], type)).ToArray())));
+
+    public bool RequestRecordingDays(ulong deviceId, long from, long to) =>
+        Bind<Func<ulong, long, long, int>>(BridgeType("VideoSession"), null, "RequestRecordingDays")(deviceId, from, to) != 0;
+
+    public bool RequestRecordings(ulong deviceId, long from, long to) =>
+        Bind<Func<ulong, long, long, int>>(BridgeType("VideoSession"), null, "RequestRecordings")(deviceId, from, to) != 0;
+
+    public void ListenService(Action<uint, bool, string> answered) =>
+        Bind<Action<Action<uint, int, string>>>(BridgeType("VideoSession"), null, "ListenService")(
+            (request, error, answer) => answered(request, error != 0, answer));
+
+    public uint SendService(string topic, string message) =>
+        Bind<Func<string, string, uint>>(BridgeType("VideoSession"), null, "SendService")(topic, message);
+
+    public IPlaybackStream CreatePlayback(IVideoFrames frames, Action<int> statusChanged, Action<int> failed,
+        Action<long> timeChanged, Action ended) =>
+        new Playback((Frames)frames, statusChanged, failed, timeChanged, ended);
+
     internal sealed class Frames : IVideoFrames
     {
         private readonly Action<int, int> _setTargetSize;
@@ -86,6 +109,34 @@ public sealed class NativeVideoBackend : IVideoBackend
         public void SetPaused(bool paused) => _setPaused(paused);
         public bool CopyTo(IntPtr destination, int stride, int width, int height) => _copyTo(destination, stride, width, height);
         public void Dispose() => ((IDisposable)Instance).Dispose();
+    }
+
+    private sealed class Playback(Frames frames, Action<int> statusChanged, Action<int> failed,
+        Action<long> timeChanged, Action ended) : IPlaybackStream
+    {
+        private readonly object _instance = Create(BridgeType("VideoPlayer"), frames.Instance, statusChanged, failed);
+
+        // O SDK informa o tempo em microssegundos.
+        public void Start(ulong deviceId, long fileStart, long position) =>
+            Method<Action<ulong, long, long, Action<long>, Action>>("StartPlayback")(
+                deviceId, fileStart, position, time => timeChanged(time / 1000), ended);
+
+        public void Seek(long fileStart, long position) =>
+            Accepted(Method<Func<long, long, int>>("Seek")(fileStart, position), "o salto");
+
+        public void SetSpeed(float speed) => Accepted(Method<Func<float, int>>("SetSpeed")(speed), "a velocidade");
+        public void Pause() => Method<Action>("Pause")();
+        public void Resume() => Method<Action>("Resume")();
+        public void SetMuted(bool muted) => Method<Action<bool>>("SetMuted")(muted);
+        public void Dispose() => ((IDisposable)_instance).Dispose();
+
+        private T Method<T>(string name) where T : Delegate => Bind<T>(_instance.GetType(), _instance, name);
+
+        private static void Accepted(int result, string command)
+        {
+            if (result < 0)
+                throw new InvalidOperationException($"A câmera recusou {command}. Código: {result}.");
+        }
     }
 
     private sealed class Stream : IVideoStream

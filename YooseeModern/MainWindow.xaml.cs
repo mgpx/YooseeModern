@@ -51,6 +51,8 @@ public partial class MainWindow : Window
         Cameras.FullScreenToggled += () => SetFullScreen(WindowStyle != WindowStyle.None);
         Cameras.RetryRequested += () => _ = LoadCamerasAsync();
         Cameras.LoginRequested += () => ShowLogin(null);
+        Cameras.RecordingsRequested += OpenRecordings;
+        Playback.CloseRequested += CloseRecordings;
         Cameras.SidebarToggled += hidden =>
         {
             _settings.SidebarHidden = hidden;
@@ -107,6 +109,7 @@ public partial class MainWindow : Window
     {
         _loading++;
         _stallTimer.Stop();
+        Playback.Close();
         _wall.Disconnect();
         SetFullScreen(false);
         Settings.Visibility = Visibility.Collapsed;
@@ -209,6 +212,23 @@ public partial class MainWindow : Window
             _settings.Save(AppSettings.DefaultPath);
     }
 
+    private void OpenRecordings()
+    {
+        if (_wall.OpenRecordings() is not { } recordings)
+            return;
+        SetFullScreen(false);
+        Cameras.Visibility = Visibility.Collapsed;
+        Playback.Open(recordings);
+    }
+
+    private void CloseRecordings()
+    {
+        Playback.Close();
+        _wall.CloseRecordings();
+        Cameras.Visibility = Visibility.Visible;
+        Cameras.RecordingsButton.Focus();
+    }
+
     private void OpenSettings()
     {
         var devices = _wall.Devices.Count;
@@ -296,6 +316,11 @@ public partial class MainWindow : Window
 
     private void OnKeyDown(object sender, KeyEventArgs e)
     {
+        if (Playback.IsVisible && Keyboard.Modifiers == ModifierKeys.None)
+        {
+            e.Handled = Playback.HandleKey(e.Key, e.IsRepeat);
+            return;
+        }
         if (!Cameras.IsVisible || Keyboard.Modifiers != ModifierKeys.None)
             return;
         if (Settings.IsVisible)

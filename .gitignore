@@ -5,11 +5,8 @@
 TestResults/
 *.binlog
 
-# Binários do SDK fornecido separadamente.
-# "**/bin/" também atinge "Bin/" no Windows; aqui só o .def volta a ser versionado.
-!vendor/IoTVideo-PC/Bin/
-vendor/IoTVideo-PC/Bin/*
-!vendor/IoTVideo-PC/Bin/IotVideoSDK.def
+# SDK de terceiros, obtido separadamente (veja o README).
+/vendor/
 
 # Configuração local e credenciais
 .env

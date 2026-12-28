@@ -61,6 +61,7 @@ public partial class CamerasView : UserControl
     public event Action? FullScreenToggled;
     public event Action? RetryRequested;
     public event Action? LoginRequested;
+    public event Action? RecordingsRequested;
     public event Action<bool>? SidebarToggled;
 
     public void Attach(WallController wall)
@@ -207,6 +208,7 @@ public partial class CamerasView : UserControl
         QualityButton.IsEnabled = live && wall.CanChooseQuality;
         QualityButton.IsChecked = wall.SelectedHighQuality;
         QualityButton.ToolTip = wall.CanChooseQuality ? "Mais nitidez, com mais uso de memória e internet" : "Uma câmera sozinha na tela já usa HD";
+        RecordingsButton.IsEnabled = device is not null && wall.Online;
         ExpandButton.IsEnabled = device is not null && wall.Wall.Layout > 1;
         ExpandButton.Content = wall.Wall.Expanded ? "Voltar à grade" : "Ampliar";
         CloseButton.IsEnabled = device is not null;
@@ -306,6 +308,7 @@ public partial class CamerasView : UserControl
     }
 
     private void ExpandButton_Click(object sender, RoutedEventArgs e) => ToggleExpanded();
+    private void RecordingsButton_Click(object sender, RoutedEventArgs e) => RecordingsRequested?.Invoke();
     private void CloseButton_Click(object sender, RoutedEventArgs e) => _wall?.Close(_wall.Wall.Selected);
     private void CloseAllButton_Click(object sender, RoutedEventArgs e) => _wall?.CloseAll();
     private void SettingsButton_Click(object sender, RoutedEventArgs e) => SettingsRequested?.Invoke();

@@ -4,7 +4,9 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <mutex>
+#include <thread>
 #include <vector>
 
 struct FrameRenderer::State
@@ -18,6 +20,29 @@ struct FrameRenderer::State
     int width = 0, height = 0;
     int targetWidth = 640, targetHeight = 360;
     std::atomic<bool> paused{ false };
+    std::atomic<bool> paced{ false };
+    // Só usados na thread de vídeo do SDK.
+    std::chrono::steady_clock::time_point paceStart;
+    int64_t firstPts = 0, lastPts = 0;
+
+    /// pts em microssegundos. A espera é curta para não prender o SDK ao fechar.
+    void pace(int64_t pts)
+    {
+        using namespace std::chrono;
+        const auto now = steady_clock::now();
+        const auto due = paceStart + microseconds(pts - firstPts);
+        const bool jumped = pts <= lastPts || pts - lastPts > 1000000;
+        lastPts = pts;
+        // Primeiro quadro, salto, avanço rápido ou atraso: a contagem recomeça daqui.
+        if (jumped || now > due + milliseconds(300))
+        {
+            paceStart = now;
+            firstPts = pts;
+            return;
+        }
+        if (due > now)
+            std::this_thread::sleep_for((std::min)(duration_cast<microseconds>(due - now), microseconds(200000)));
+    }
 
     void fit(int w, int h)
     {
@@ -53,8 +78,11 @@ FrameRenderer::~FrameRenderer() = default;
 
 void FrameRenderer::frameUpdate(AVData* data)
 {
-    if (data != nullptr)
-        push(data->data, data->data1, data->data2, static_cast<int>(data->width), static_cast<int>(data->height));
+    if (data == nullptr)
+        return;
+    if (_state->paced)
+        _state->pace(static_cast<int64_t>(data->pts));
+    push(data->data, data->data1, data->data2, static_cast<int>(data->width), static_cast<int>(data->height));
 }
 
 void FrameRenderer::push(const uint8_t* y, const uint8_t* u, const uint8_t* v, int width, int height)
@@ -118,6 +146,7 @@ void FrameRenderer::setTargetSize(int width, int height)
 }
 
 void FrameRenderer::setPaused(bool paused) { _state->paused = paused; }
+void FrameRenderer::setPaced(bool paced) { _state->paced = paced; }
 
 int64_t FrameRenderer::frameSize() const
 {

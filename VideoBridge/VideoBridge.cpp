@@ -32,6 +32,74 @@ struct FrameCallback
     }
 };
 
+struct TimeCallback
+{
+    std::shared_ptr<msclr::gcroot<Action<Int64>^>> target;
+    explicit TimeCallback(Action<Int64>^ action) : target(new msclr::gcroot<Action<Int64>^>(action)) {}
+    void operator()(unsigned __int64 value) const
+    {
+        Action<Int64>^ action = *target;
+        if (action != nullptr) action->Invoke(static_cast<Int64>(value));
+    }
+};
+
+// O SDK exige um destino para a confirmação, que a câmera testada não enviou para a velocidade.
+static void ignoreAnswer(unsigned char) {}
+
+// O SDK apaga as listas ao fim do aviso, por isso o conteúdo é copiado aqui.
+struct DaysCallback
+{
+    using Target = Action<int, String^, array<Int64>^>;
+    std::shared_ptr<msclr::gcroot<Target^>> target;
+    explicit DaysCallback(Target^ action) : target(new msclr::gcroot<Target^>(action)) {}
+    void operator()(int error, RecordDateList* list) const
+    {
+        Target^ action = *target;
+        if (action == nullptr || list == nullptr) return;
+        auto days = gcnew array<Int64>(static_cast<int>(list->dates.size()));
+        for (int i = 0; i < days->Length; ++i)
+            days[i] = static_cast<Int64>(list->dates[i]);
+        action->Invoke(error, gcnew String(list->deviceId.c_str()), days);
+    }
+};
+
+struct FilesCallback
+{
+    using Target = Action<int, String^, array<Int64>^, array<String^>^>;
+    std::shared_ptr<msclr::gcroot<Target^>> target;
+    explicit FilesCallback(Target^ action) : target(new msclr::gcroot<Target^>(action)) {}
+    void operator()(int error, PLaybackMessage* list) const
+    {
+        Target^ action = *target;
+        if (action == nullptr || list == nullptr) return;
+        const int count = static_cast<int>(list->nodes.size());
+        auto times = gcnew array<Int64>(count * 2);
+        auto types = gcnew array<String^>(count);
+        for (int i = 0; i < count; ++i)
+        {
+            times[i * 2] = static_cast<Int64>(list->nodes[i].startTime);
+            times[i * 2 + 1] = static_cast<Int64>(list->nodes[i].endTime);
+            types[i] = gcnew String(list->nodes[i].recordType.c_str());
+        }
+        action->Invoke(error, gcnew String(list->deviceId.c_str()), times, types);
+    }
+};
+
+struct ServiceCallback
+{
+    using Target = Action<UInt32, int, String^>;
+    std::shared_ptr<msclr::gcroot<Target^>> target;
+    explicit ServiceCallback(Target^ action) : target(new msclr::gcroot<Target^>(action)) {}
+    void operator()(unsigned int request, unsigned short error, void* data, unsigned int size) const
+    {
+        Target^ action = *target;
+        if (action == nullptr) return;
+        auto text = data == nullptr || size == 0 ? String::Empty
+            : gcnew String(static_cast<char*>(data), 0, static_cast<int>(size), System::Text::Encoding::UTF8);
+        action->Invoke(request, error, text);
+    }
+};
+
 namespace YooseeModern::VideoBridge
 {
     /// Conexão única com o servidor de vídeo, compartilhada por todas as câmeras.
@@ -54,11 +122,54 @@ namespace YooseeModern::VideoBridge
                 throw gcnew InvalidOperationException(String::Format("O SDK recusou o registro da sessão. Código: {0}.", result));
         }
 
+        /// Respostas das consultas de gravações: erro (0 = sucesso), câmera e conteúdo.
+        /// Em files, os tempos vêm em pares de início e fim.
+        static void ListenRecordings(Action<int, String^, array<Int64>^>^ days,
+            Action<int, String^, array<Int64>^, array<String^>^>^ files)
+        {
+            auto sdk = Sdk();
+            sdk->addPlaybackDateListListerner(DaysCallback(days));
+            sdk->addPlaybackListListerner(FilesCallback(files));
+        }
+
+        /// Tempos em milissegundos desde 1970. Retorna o número do pedido, ou 0 se ele não foi enviado.
+        static int RequestRecordingDays(UInt64 deviceId, Int64 from, Int64 to)
+        {
+            return Sdk()->getPlaybackDateList(std::to_string(deviceId).c_str(), from, to);
+        }
+
+        static int RequestRecordings(UInt64 deviceId, Int64 from, Int64 to)
+        {
+            return Sdk()->getPlaybackList(std::to_string(deviceId).c_str(), from, to);
+        }
+
+        /// Respostas do servidor a SendService: número do pedido, erro (0 = sucesso) e texto.
+        static void ListenService(Action<UInt32, int, String^>^ answered)
+        {
+            Sdk()->addSendServiceRespListener(ServiceCallback(answered));
+        }
+
+        /// Retorna o número do pedido, ou 0 se ele não foi enviado.
+        static UInt32 SendService(String^ topic, String^ message)
+        {
+            return Sdk()->sendServiceMesg(msclr::interop::marshal_as<std::string>(topic),
+                msclr::interop::marshal_as<std::string>(message));
+        }
+
         static void Disconnect()
         {
             auto sdk = IoTVideoSdk::getInstance();
             if (sdk != nullptr)
                 sdk->unRegister();
+        }
+
+    private:
+        static IoTVideoSdk* Sdk()
+        {
+            auto sdk = IoTVideoSdk::getInstance();
+            if (sdk == nullptr)
+                throw gcnew InvalidOperationException("O SDK de vídeo não foi inicializado.");
+            return sdk;
         }
     };
 
@@ -100,7 +211,7 @@ namespace YooseeModern::VideoBridge
         FrameRenderer* _renderer;
     };
 
-    /// Uma câmera ao vivo. As chamadas podem demorar e não devem ser feitas na thread da interface.
+    /// Uma câmera ao vivo ou uma gravação do cartão dela. As chamadas podem demorar e não devem ser feitas na thread da interface.
     public ref class VideoPlayer sealed
     {
     public:
@@ -123,6 +234,33 @@ namespace YooseeModern::VideoBridge
             Player->setDataResource(&device[0], CONNECT_LIVE, static_cast<DEFINITION>(definition), 0);
             Player->play();
         }
+
+        /// Toca uma gravação do cartão e segue para as próximas. fileStart é o início do arquivo e
+        /// position, o instante desejado, em milissegundos; timeChanged recebe microssegundos.
+        void StartPlayback(UInt64 deviceId, Int64 fileStart, Int64 position, Action<Int64>^ timeChanged, Action^ fileOver)
+        {
+            if (deviceId == 0)
+                throw gcnew ArgumentException("O identificador da câmera é inválido.", "deviceId");
+            auto device = std::to_string(deviceId);
+            _frames->Renderer->setPaced(true);
+            Player->setTimeListener(TimeCallback(timeChanged));
+            Player->setPlaybackFileOverListener(FrameCallback(fileOver));
+            Player->mute(true);
+            Player->setPlaybackDataResource(&device[0], fileStart, position);
+            Player->play();
+        }
+
+        void Pause() { Player->pause(); }
+        void Resume() { Player->resume(); }
+
+        int Seek(Int64 fileStart, Int64 position)
+        {
+            return Player->seekPlaybackPosition(fileStart, position, ignoreAnswer);
+        }
+
+        /// Deve ser seguido de um Seek imediato; sem ele, a imagem para. Em 4x a câmera manda só quadros-chave
+        /// e às vezes congela, sem confirmar o comando. 2x não teve efeito na câmera testada.
+        int SetSpeed(float speed) { return Player->setPlaybackSpeed(speed, ignoreAnswer); }
 
         /// 0 = econômica, 1 = SD, 2 = HD. Retorna negativo se o SDK recusar.
         int SetDefinition(int definition) { return Player->changeDefinition(static_cast<DEFINITION>(definition)); }

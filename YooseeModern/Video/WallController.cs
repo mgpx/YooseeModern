@@ -24,6 +24,9 @@ public sealed class WallController : IDisposable
     private bool _minimized;
     private bool _suspended;
     private bool _firstAccess;
+    private readonly RecordingQueries _queries;
+    private readonly MotionEvents _motions;
+    private long _accessId;
 
     public WallController(IVideoBackend backend, CameraWall wall, Action<Action> post, DiagnosticLog? log = null)
     {
@@ -31,11 +34,15 @@ public sealed class WallController : IDisposable
         Wall = wall;
         _post = post;
         _log = log;
+        _queries = new RecordingQueries(backend, _worker, post);
+        _motions = new MotionEvents(backend, _worker, post);
     }
 
     public CameraWall Wall { get; }
     public IReadOnlyList<YooseeDevice> Devices { get; private set; } = [];
     public bool Online { get; private set; }
+    /// <summary>Gravações abertas; enquanto existirem, o ao vivo fica desconectado.</summary>
+    public PlaybackController? Recordings { get; private set; }
     public bool SoundOn { get; private set; }
     public CameraFeed? SelectedFeed => FeedAt(Wall.Selected);
     public bool SelectedHighQuality => SelectedFeed?.Quality == VideoQuality.High;
@@ -79,6 +86,7 @@ public sealed class WallController : IDisposable
     {
         if (!long.TryParse(session.AccessId, out var accessId))
             throw new InvalidOperationException("O identificador da sessão não pode ser usado para vídeo. Entre de novo.");
+        _accessId = accessId;
         var connection = ++_connection;
         var online = _online = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _worker.Post(() => _backend.Connect(accessId, session.AccessToken,
@@ -99,6 +107,10 @@ public sealed class WallController : IDisposable
         _connection++;
         Online = false;
         _online?.TrySetCanceled();
+        Recordings?.Dispose();
+        Recordings = null;
+        _queries.Reset();
+        _motions.Forget();
         ReleaseFeeds();
         _worker.Post(() =>
         {
@@ -201,10 +213,47 @@ public sealed class WallController : IDisposable
         if (_suspended == suspended)
             return;
         _suspended = suspended;
+        if (suspended)
+            Recordings?.Pause();
+        ApplySuspension();
+    }
+
+    /// <summary>Abre as gravações da câmera selecionada no lugar do ao vivo.</summary>
+    public PlaybackController? OpenRecordings()
+    {
+        if (!Online || Recordings is not null || DeviceAt(Wall.Selected) is not { } device)
+            return null;
+        try
+        {
+            Recordings = new PlaybackController(device, _backend, _worker, _queries, _motions, _accessId, _post, _log);
+        }
+        catch (Exception exception)
+        {
+            _log?.WriteException("Abrir gravações", exception);
+            Notice?.Invoke(exception.Message);
+            return null;
+        }
+        EndFirstAccess();
+        ApplySuspension();
+        Recordings.Load();
+        return Recordings;
+    }
+
+    public void CloseRecordings()
+    {
+        if (Recordings is not { } recordings)
+            return;
+        Recordings = null;
+        recordings.Dispose();
+        ApplySuspension();
+    }
+
+    private void ApplySuspension()
+    {
         foreach (var feed in _feeds.Values.ToArray())
-            if (suspended)
+            if (_suspended || Recordings is not null)
                 feed.Suspend();
-            else
+            else if (feed.State is FeedState.Idle or FeedState.Offline)
                 OpenFeed(feed);
         Changed?.Invoke();
     }
@@ -214,6 +263,9 @@ public sealed class WallController : IDisposable
     {
         foreach (var feed in _feeds.Values.ToArray())
             feed.CheckStall();
+        _queries.Tick();
+        _motions.Tick();
+        Recordings?.Tick();
     }
 
     public void Dispose()
@@ -270,7 +322,7 @@ public sealed class WallController : IDisposable
 
     private void OpenFeed(CameraFeed feed)
     {
-        if (Online && !_suspended)
+        if (Online && !_suspended && Recordings is null)
             feed.Open();
     }
 

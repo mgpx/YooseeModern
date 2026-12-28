@@ -8,6 +8,7 @@
     <Grid>
         <views:LoginView x:Name="Login" Visibility="Collapsed" />
         <views:CamerasView x:Name="Cameras" Visibility="Collapsed" />
+        <views:PlaybackView x:Name="Playback" Visibility="Collapsed" />
         <views:SettingsPanel x:Name="Settings" Visibility="Collapsed" />
     </Grid>
 </Window>

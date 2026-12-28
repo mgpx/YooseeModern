@@ -21,6 +21,7 @@ public partial class LoginView : UserControl
     public LoginView()
     {
         InitializeComponent();
+        VersionText.Text = "Yoosee Modern " + AppVersion.Text;
         _clock.Tick += (_, _) => ShowCountdown();
     }
 

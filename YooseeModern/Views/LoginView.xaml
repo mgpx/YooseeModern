@@ -11,6 +11,7 @@
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
             <Border x:Name="ReasonBox" Grid.ColumnSpan="3" Background="{DynamicResource Panel}" CornerRadius="4" Padding="16,12"
@@ -42,6 +43,8 @@
                 <TextBlock x:Name="HelpText" Style="{StaticResource Quiet}" Visibility="Collapsed" Margin="0,4,0,0"
                            Text="No aplicativo do celular, procure o leitor de QR Code na tela inicial, perto do botão de adicionar câmera. O celular precisa estar com internet e na conta que tem as câmeras. Depois de escanear, confirme o acesso na tela do celular." />
             </StackPanel>
+
+            <TextBlock x:Name="VersionText" Grid.Row="2" Grid.ColumnSpan="3" Style="{StaticResource Quiet}" FontSize="12" Margin="0,24,0,0" />
         </Grid>
     </ScrollViewer>
 </UserControl>

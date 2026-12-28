@@ -35,6 +35,7 @@ public partial class MainWindow : Window
         _settings = demo ? new AppSettings() : AppSettings.Load(AppSettings.DefaultPath);
         ThemeManager.Apply(_settings.Theme);
         InitializeComponent();
+        Title += " " + AppVersion.Text;
         _log.Enabled = _settings.LogEnabled && !demo;
         _log.Write("Aplicativo iniciado.");
 

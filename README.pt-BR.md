@@ -6,6 +6,12 @@ Cliente não oficial para Windows das câmeras Yoosee: vídeo ao vivo, gravaçõ
 
 > Este projeto não tem vínculo com a Yoosee nem com a Gwell/GWTimes, e não é endossado por elas. Use apenas com câmeras da sua própria conta.
 
+![Vídeo ao vivo com quatro câmeras](docs/images/live-view.png)
+
+## Por que este projeto?
+
+O Yoosee original para PC vivia travando comigo, e usar não era muito legal. Então fiz uma alternativa mais fluida e simples para ver minhas câmeras e achar o que importa nas gravações.
+
 ## Recursos
 
 - **Login** lendo um QR Code com o aplicativo Yoosee do celular.
@@ -14,6 +20,22 @@ Cliente não oficial para Windows das câmeras Yoosee: vídeo ao vivo, gravaçõ
 - **Movimentos destacados** na linha do tempo, com foto ao passar o mouse e botões de anterior e próximo.
 - **Zoom na linha do tempo**, do dia inteiro até 10 minutos.
 - **Dois temas** e um **modo de demonstração** que dispensa conta e câmera.
+
+## Capturas de tela
+
+Todas as imagens são do modo de demonstração, com câmeras fictícias.
+
+**Gravações com os movimentos destacados na linha do tempo**
+
+![Tela de gravações com marcas de movimento na linha de 24 horas](docs/images/motion-timeline.png)
+
+**Linha do tempo aproximada**
+
+![Linha do tempo aproximada em cerca de três horas](docs/images/timeline-zoom.png)
+
+**Tema azul**
+
+![Vídeo ao vivo no tema azul](docs/images/blue-theme.png)
 
 ## SDK utilizado
 

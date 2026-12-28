@@ -6,6 +6,12 @@ An unofficial Windows client for Yoosee cameras: live view, SD card recordings a
 
 > This project is not affiliated with or endorsed by Yoosee or Gwell/GWTimes. Use it only with cameras on your own account. The interface is currently in Brazilian Portuguese.
 
+![Live view with four cameras](docs/images/live-view.png)
+
+## Why this project?
+
+The original Yoosee PC client kept freezing for me, and I didn't enjoy using it. So I built a smoother, simpler alternative for watching my cameras and finding what matters in the recordings.
+
 ## Features
 
 - **Sign in** by scanning a QR code with the Yoosee mobile app.
@@ -14,6 +20,22 @@ An unofficial Windows client for Yoosee cameras: live view, SD card recordings a
 - **Motion highlights** on the timeline, with a photo on hover and previous/next buttons.
 - **Timeline zoom**, from the whole day down to 10 minutes.
 - **Two themes**, and a **demo mode** that needs no account or camera.
+
+## Screenshots
+
+All images come from demo mode, with fictional cameras.
+
+**Recordings with motion highlighted on the timeline**
+
+![Recordings screen with motion marks on the 24-hour timeline](docs/images/motion-timeline.png)
+
+**Zoomed timeline**
+
+![Timeline zoomed in to about three hours](docs/images/timeline-zoom.png)
+
+**Blue theme**
+
+![Live view in the blue theme](docs/images/blue-theme.png)
 
 ## SDK used
 
